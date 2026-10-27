@@ -11,10 +11,12 @@ from app.agent import handle_turn
 from app.config import get_settings
 from app.llm import LLM, LLMError, get_llm
 from app.store import Store
+from app.telemetry import init_tracing
 from channels.base import IncomingMessage
 from channels.web import WebChannel
 
 settings = get_settings()
+init_tracing(settings.app_name, settings.traces_path)
 app = FastAPI(title=settings.app_name, version=settings.version)
 WEB_DIR = Path(__file__).parent / "web"
 
@@ -33,7 +35,7 @@ class ChatOut(BaseModel):
     provider: str
     model: str
     latency_ms: int
-    trace_id: str | None = None
+    trace_id: str
 
 
 @app.get("/health")

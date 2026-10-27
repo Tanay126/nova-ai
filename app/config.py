@@ -29,6 +29,7 @@ class Settings(BaseSettings):
 
     # Storage
     db_path: str = "data/nova.db"
+    traces_path: str = "data/traces.jsonl"  # one JSON line per span; empty disables
 
     # Safety
     kill_switch: bool = False  # pauses proactive activity and all write tools
