@@ -41,16 +41,23 @@ class OllamaLLM:
     provider = "ollama"
 
     def __init__(self, base_url: str, model: str, timeout_s: float = 60.0,
-                 transport: httpx.AsyncBaseTransport | None = None):
+                 transport: httpx.AsyncBaseTransport | None = None,
+                 options: dict | None = None, format: str | None = None):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_s = timeout_s
+        self.options = options  # e.g. {"temperature": 0} for the eval judge
+        self.format = format  # "json" forces a JSON reply
         self._transport = transport  # tests inject a mock transport
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMReply:
         payload: dict = {"model": self.model, "messages": messages, "stream": False}
         if tools:
             payload["tools"] = tools
+        if self.options:
+            payload["options"] = self.options
+        if self.format:
+            payload["format"] = self.format
         try:
             async with httpx.AsyncClient(timeout=self.timeout_s, transport=self._transport) as client:
                 r = await client.post(f"{self.base_url}/api/chat", json=payload)

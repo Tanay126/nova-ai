@@ -59,3 +59,17 @@ def test_missing_model_is_readable():
 
     with pytest.raises(LLMError, match="ollama pull"):
         _run(_llm(handler).chat([]))
+
+
+def test_options_and_format_sent():
+    seen = {}
+
+    def handler(req):
+        import json
+        seen.update(json.loads(req.content))
+        return httpx.Response(200, json={"message": {"content": "{}"}})
+
+    llm = OllamaLLM("http://ollama.test", "m", transport=httpx.MockTransport(handler),
+                    options={"temperature": 0}, format="json")
+    _run(llm.chat([]))
+    assert seen["options"] == {"temperature": 0} and seen["format"] == "json"

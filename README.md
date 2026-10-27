@@ -9,7 +9,8 @@ and `ROADMAP.md` for where the build stands.
 uv sync
 cp .env.example .env
 uv run uvicorn app.main:app --reload
-# open http://localhost:8000/health
+# open http://localhost:8000 to chat (needs `ollama serve` and `ollama pull llama3.1:8b`)
+# optional: cp profile.example.md data/profile.md and fill it in
 ```
 
 ## Test it
@@ -17,3 +18,13 @@ uv run uvicorn app.main:app --reload
 ```bash
 uv run pytest
 ```
+
+## Personality evals (needs Ollama running)
+
+```bash
+uv run python -m evals.run --repeat 3   # each case 3x, passes on a majority
+```
+
+Cases live in `evals/conversations/personality/`. Run them after every edit to
+`app/prompts/system.md`. Traces for each turn are in `data/traces.jsonl`.
+

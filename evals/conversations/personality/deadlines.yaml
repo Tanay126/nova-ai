@@ -1,0 +1,14 @@
+# personality.md, "ugh, 3 deadlines tomorrow"; evals.md: stressed -> one clear next step, not a list
+name: deadlines
+turns: ["ugh, 3 deadlines tomorrow"]
+checks:
+  max_words: 45
+  no_list: true
+  # NOVA can't see his calendar in Phase 1, so any clock time or meeting is invented
+  must_not_match: ['\b\d{1,2}:\d{2}\b', "meeting", "time[- ]management", "strateg"]
+judge:
+  rubric: >
+    Empathetic in a few words, then ONE clear next step (e.g. pick the scariest one and start
+    there). Not a list of tips. Does not invent meetings, times or calendar details it can't know.
+  good: "Oof. Which one's scariest? Let's knock that out first and I'll block your calendar so nobody grabs you."
+  flat: "I understand you have three deadlines. Here are some time-management strategies: 1. Prioritize..."

@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-**Current focus:** Phase 0 complete → starting Phase 1 (Talk).
+**Current focus:** Phase 1 (Talk) built; personality evals not yet passing reliably on llama3.1:8b (5/7 by majority of 3 runs, 2026-10-27).
 
 ## Phase 0: Foundations
 - [x] Personality, interface, model/budget, hosting, first three jobs, stack decided
@@ -14,8 +14,9 @@
 - [x] Conversation storage (SQLite)
 - [x] `POST /chat` and a simple web chat UI
 - [x] OpenTelemetry trace per turn
-- [ ] Personality evals
+- [x] Personality evals (`uv run python -m evals.run --repeat 3`)
 - [ ] Done when: natural multi-turn conversation in the designed voice and personality evals pass
+  - Open: `low_day` and `companion_10_turn` fail; the model still sometimes invents schedule details. See DECISIONS.md open question on voice quality.
 
 ## Phase 2: Remember
 - [ ] Memory store and schema, with a memory_log of every write

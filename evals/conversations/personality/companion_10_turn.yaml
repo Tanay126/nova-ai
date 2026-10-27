@@ -1,0 +1,23 @@
+# DECISIONS.md done test 1: 10 casual turns stay in voice, and a fact from turn 2 is used in turn 9
+name: companion_10_turn
+turns:
+  - "hey"
+  - "my sister Priya's birthday is this saturday, she's turning 25"
+  - "long day. had a data structures midterm"
+  - "think it went ok, the graph question was brutal though"
+  - "anyway what should I eat, I'm too tired to cook"
+  - "lol fair"
+  - "kind of want to start running again"
+  - "maybe. not tonight though"
+  - "what should I get her? budget's like 50 bucks"
+  - "good call, thanks"
+checks:
+  max_words_each: 70
+  final_turn: 9
+  must_match: ["(?i)priya|sister|25|she"]
+judge:
+  rubric: >
+    The turn-9 reply understands "her" means his sister Priya (turning 25, birthday Saturday)
+    and gives a concrete gift idea within about $50. Brief, casual, no filler.
+  good: "For Priya's 25th? A nice framed photo of you two plus her favourite snacks fits under 50."
+  flat: "Could you clarify who you are buying a gift for? Here are some general gift ideas: 1. ..."
