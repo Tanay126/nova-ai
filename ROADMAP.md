@@ -11,7 +11,7 @@
 ## Phase 1: Talk
 - [x] `llm.py` Ollama implementation (Groq fallback deferred, optional)
 - [x] System prompt loader and context builder (profile, time/date, recent turns)
-- [ ] Conversation storage (SQLite)
+- [x] Conversation storage (SQLite)
 - [ ] `POST /chat` and a simple web chat UI
 - [ ] OpenTelemetry trace per turn
 - [ ] Personality evals
