@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     llm_provider: str = "ollama"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
+    llm_timeout_s: float = 60.0
     groq_api_key: str = ""  # optional free-tier fallback
     monthly_budget_usd: float = 0.0
 

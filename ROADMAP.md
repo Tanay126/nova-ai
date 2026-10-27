@@ -9,7 +9,7 @@
 - [x] Done when: decisions written down and an empty app runs
 
 ## Phase 1: Talk
-- [ ] `llm.py` Ollama implementation (+ optional Groq fallback)
+- [x] `llm.py` Ollama implementation (Groq fallback deferred, optional)
 - [ ] System prompt loader and context builder (profile, time/date, recent turns)
 - [ ] Conversation storage (SQLite)
 - [ ] `POST /chat` and a simple web chat UI
