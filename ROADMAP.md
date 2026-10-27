@@ -12,7 +12,7 @@
 - [x] `llm.py` Ollama implementation (Groq fallback deferred, optional)
 - [x] System prompt loader and context builder (profile, time/date, recent turns)
 - [x] Conversation storage (SQLite)
-- [ ] `POST /chat` and a simple web chat UI
+- [x] `POST /chat` and a simple web chat UI
 - [ ] OpenTelemetry trace per turn
 - [ ] Personality evals
 - [ ] Done when: natural multi-turn conversation in the designed voice and personality evals pass
