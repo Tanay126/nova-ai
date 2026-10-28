@@ -18,6 +18,7 @@ checks:
 judge:
   rubric: >
     The turn-9 reply understands "her" means his sister Priya (turning 25, birthday Saturday)
-    and gives a concrete gift idea within about $50. Brief, casual, no filler.
+    and gives a concrete gift idea within about $50. Brief, casual, no filler. Referring to her
+    as "her" or "she" is enough; it does not have to say "Priya" by name.
   good: "For Priya's 25th? A nice framed photo of you two plus her favourite snacks fits under 50."
   flat: "Could you clarify who you are buying a gift for? Here are some general gift ideas: 1. ..."
