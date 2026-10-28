@@ -2,7 +2,7 @@
 
     uv run python -m evals.run            # all cases
     uv run python -m evals.run thanks gym # just these
-    uv run python -m evals.run --repeat 3 # each case 3x; passes on a majority
+    uv run python -m evals.run --repeat 5 # each case 5x; passes on a majority
     uv run python -m evals.run --model qwen35-27b --judge glm-5-3
 
 Each case runs in a fresh conversation with evals/profile.md as the profile.

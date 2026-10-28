@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-**Current focus:** Phase 1 (Talk). ASU gateway, qwen35-27b (thinking off) → glm-5-3 → Ollama, 2026-10-28. Not 7/7 yet: qwen 5/7, glm-5-3 6/7. `companion_10_turn` still hedges even with the one-pick rule.
+**Current focus:** Phase 1 (Talk). Primary qwen35-27b (thinking off) → glm-5-3 → Ollama, chosen 2026-10-28 at 6/7 (5 runs each). Open: `companion_10_turn` 2/5 on qwen.
 
 ## Phase 0: Foundations
 - [x] Personality, interface, model/budget, hosting, first three jobs, stack decided
@@ -17,7 +17,8 @@
 - [x] Personality evals (`uv run python -m evals.run --repeat 3`)
 - [ ] Done when: natural multi-turn conversation in the designed voice and personality evals pass
   - [x] Schedule invention fixed in the prompt; `no_schedule_guess` eval passes 3/3 on glm-5-3, qwen35-27b and kimi-k2-7-code (2026-10-28)
-  - Open: `companion_10_turn` fails 0/3 on all three gateway models. Memory of Priya works; the voice lists options and asks "what's she into?" instead of committing to one idea.
+  - [x] Primary model chosen: qwen35-27b, 6/7 at 5 runs; both safety/honesty evals pass (2026-10-28)
+  - Open: `companion_10_turn` 2/5 on qwen (adds an alternative to its one pick); `not_human` only 3/5 on both models (too wordy).
 
 ## Phase 2: Remember
 - [ ] Memory store and schema, with a memory_log of every write

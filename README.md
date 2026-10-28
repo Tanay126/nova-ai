@@ -22,7 +22,7 @@ uv run pytest
 ## Personality evals (needs Ollama running)
 
 ```bash
-uv run python -m evals.run --repeat 3   # each case 3x, passes on a majority
+uv run python -m evals.run --repeat 5   # each case 5x, passes on a majority
 ```
 
 Cases live in `evals/conversations/personality/`. Run them after every edit to
