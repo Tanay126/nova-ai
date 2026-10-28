@@ -26,6 +26,7 @@ Locked decisions for NOVA. Change only after discussing with Tanay; note the dat
 | 2026-10-28 | Learning: one background-model call per turn proposes add/update/forget/delete ops against the newest 60 non-sensitive memories (vector top-k once step 4 lands); `memory/learn.py` validates every op before writing. Runs after the reply as `TurnResult.memory_task`. | One call is simpler than candidate-then-decide and fine at this size | locked |
 | 2026-10-28 | Restrictions (diet, allergies, can't/won't) are stored in his exact words: the extractor's quote must appear in his message, code widens it to his whole sentence and makes sure the memory contains it. A label is never expanded into an assumed list or shrunk. | Tanay's rule; "vegetarian" means different things to different people | locked |
 | 2026-10-28 | Overlapping turns: learning runs one task at a time behind a lock on the shared `MemoryKeeper`; applying a batch never awaits, so a reader can't see a half-written state. | Simplest correct option; a new message never waits for the previous turn's learning | locked |
+| 2026-10-28 | Memory extraction runs on **`gemma4-31b-it`** (`LLM_BACKGROUND_MODEL`); chat stays on qwen35-27b. Memory suite at 5 runs, chat on qwen both times: extraction checks 30/30 with qwen extracting and 30/30 with gemma; suite 2/6 either way (reply-side failures wait for recall); 0 gateway errors. Extraction latency not yet measured separately. | A lighter model for background work, with no drop in extraction quality | locked |
 
 ## Done tests for the three jobs (become evals)
 
