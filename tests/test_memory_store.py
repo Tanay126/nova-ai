@@ -140,3 +140,32 @@ def test_shares_a_file_with_conversations(tmp_path):
     Store(db).add("user", "hi", "web")
     MemoryStore(db).add("profile", "Lives in Riverton.", source="stated", actor="extractor")
     assert Store(db).recent()[0]["content"] == "hi"
+
+
+def test_forget_removes_fact_and_what_was_derived_only_from_it(mem):
+    gym = mem.add("profile", "Lifts at the campus gym Monday, Wednesday and Friday at 7am.", source="stated",
+                  actor="extractor")
+    trip = mem.add("commitment", "Hiking the Ridge Trail with Sam in March.", source="stated", actor="extractor")
+    busy = mem.add("observation", "Usually busy Monday, Wednesday and Friday mornings.", source="inferred",
+                   actor="extractor", derived_from=[gym.id])
+    early = mem.add("observation", "Tends to be up early.", source="inferred", actor="extractor",
+                    derived_from=[busy.id])  # derived from a derived memory
+    fit = mem.add("observation", "Wants to be fit for the hike.", source="inferred", actor="extractor",
+                  derived_from=[gym.id, trip.id])  # has another source, so it survives
+    gone = mem.forget(gym.id)
+    assert set(gone) == {gym.id, busy.id, early.id}
+    assert {m.id for m in mem.active()} == {trip.id, fit.id}
+    assert all(e["actor"] == "forget" for e in mem.log()[:3])
+
+
+def test_update_keeps_derived_links_on_the_new_version(mem):
+    gym = mem.add("profile", "Lifts at the campus gym three mornings a week.", source="stated", actor="extractor")
+    busy = mem.add("observation", "Busy most mornings.", source="inferred", actor="extractor", derived_from=[gym.id])
+    gym2 = mem.update(gym.id, "Lifts at the campus gym four mornings a week.", source="stated", actor="extractor")
+    assert mem.get(busy.id).derived_from == [gym2.id]
+    assert set(mem.forget(gym2.id)) == {gym2.id, busy.id}
+
+
+def test_derived_from_must_exist(mem):
+    with pytest.raises(MemoryStoreError, match="No memory"):
+        mem.add("observation", "x", source="inferred", actor="extractor", derived_from=["nope"])

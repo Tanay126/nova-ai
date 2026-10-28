@@ -5,6 +5,7 @@ Rules this enforces (see the nova-builder memory reference and DECISIONS.md):
   can be undone. Deleted memories stay undoable for PURGE_AFTER_DAYS, then
   purge() wipes their content.
 - A contradiction is never two truths: update() supersedes the old memory.
+- forget() removes a memory and everything derived only from it.
 - Inferred memories carry lower confidence than stated ones.
 - Sensitive memories are encrypted at rest (Fernet, key in MEMORY_KEY) and
   are left out of listings unless the caller asks for them. Until routing is
@@ -40,6 +41,7 @@ CREATE TABLE IF NOT EXISTS memories (
     sensitive         INTEGER NOT NULL DEFAULT 0,
     status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'superseded', 'deleted')),
     supersedes        TEXT REFERENCES memories(id),
+    derived_from      TEXT NOT NULL DEFAULT '[]',  -- JSON list of memory ids this was concluded from
     source_message_id INTEGER,                 -- the conversation turn it came from
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL
@@ -75,6 +77,7 @@ class Memory:
     status: str
     entities: list[str] = field(default_factory=list)
     supersedes: str | None = None
+    derived_from: list[str] = field(default_factory=list)
     source_message_id: int | None = None
     created_at: str = ""
     updated_at: str = ""
@@ -103,8 +106,12 @@ class MemoryStore:
     # --- writes -----------------------------------------------------------
 
     def add(self, type: str, content: str, *, source: str, actor: str, entities: list[str] | None = None,
-            confidence: float | None = None, sensitive: bool = False, message_id: int | None = None) -> Memory:
-        mem_id = self._insert(type, content, source, entities or [], confidence, sensitive, None, message_id)
+            confidence: float | None = None, sensitive: bool = False, message_id: int | None = None,
+            derived_from: list[str] | None = None) -> Memory:
+        for parent in derived_from or []:
+            self.get(parent)  # must exist
+        mem_id = self._insert(type, content, source, entities or [], confidence, sensitive, None, message_id,
+                              derived_from=derived_from or [])
         self._log("add", mem_id, actor, message_id)
         return self.get(mem_id)
 
@@ -114,7 +121,12 @@ class MemoryStore:
         old = self._require(old_id, "active")
         with self.conn:
             new_id = self._insert(old.type, content, source, old.entities if entities is None else entities,
-                                  confidence, old.sensitive, old_id, message_id, commit=False)
+                                  confidence, old.sensitive, old_id, message_id, derived_from=old.derived_from,
+                                  commit=False)
+            # memories derived from the old version now hang off the new one
+            for child in self._children(old_id):
+                ids = [new_id if d == old_id else d for d in child.derived_from]
+                self.conn.execute("UPDATE memories SET derived_from = ? WHERE id = ?", (json.dumps(ids), child.id))
             self._set_status(old_id, "superseded")
             self._log("update", new_id, actor, message_id, prev_id=old_id, commit=False)
         return self.get(new_id)
@@ -124,6 +136,24 @@ class MemoryStore:
         with self.conn:
             self._set_status(mem_id, "deleted")
             self._log("delete", mem_id, actor, message_id, commit=False)
+
+    def forget(self, mem_id: str, *, actor: str = "forget", message_id: int | None = None) -> list[str]:
+        """Delete a memory and every active memory derived only from deleted ones. Returns the ids deleted.
+
+        A memory with another, still-active source survives: it wasn't derived only from this one.
+        """
+        self._require(mem_id, "active")
+        gone = [mem_id]
+        changed = True
+        while changed:
+            changed = False
+            for m in self.active(include_sensitive=True):
+                if m.id not in gone and m.derived_from and all(d in gone for d in m.derived_from):
+                    gone.append(m.id)
+                    changed = True
+        for gid in gone:
+            self.delete(gid, actor=actor, message_id=message_id)
+        return gone
 
     def undo(self, log_id: int, *, actor: str = "user") -> None:
         """Reverse one add, update or delete. Refuses if a later change depends on it."""
@@ -199,7 +229,7 @@ class MemoryStore:
     # --- internals --------------------------------------------------------
 
     def _insert(self, type, content, source, entities, confidence, sensitive, supersedes, message_id,
-                commit=True) -> str:
+                derived_from=(), commit=True) -> str:
         if type not in TYPES:
             raise MemoryStoreError(f"Unknown memory type '{type}'. Use one of {sorted(TYPES)}.")
         if source not in SOURCES:
@@ -224,9 +254,10 @@ class MemoryStore:
         now = _now()
         self.conn.execute(
             "INSERT INTO memories (id, type, content, entities, entity_keys, source, confidence, sensitive, "
-            "supersedes, source_message_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (mem_id, type, stored_content, stored_ents, json.dumps(keys),
-             source, confidence, int(sensitive), supersedes, message_id, now, now))
+            "supersedes, derived_from, source_message_id, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (mem_id, type, stored_content, stored_ents, json.dumps(keys), source, confidence, int(sensitive),
+             supersedes, json.dumps(list(derived_from)), message_id, now, now))
         if commit:
             self.conn.commit()
         return mem_id
@@ -246,6 +277,9 @@ class MemoryStore:
         if mem.status != status:
             raise MemoryStoreError(f"Memory {mem_id} is {mem.status}, not {status}.")
         return mem
+
+    def _children(self, mem_id: str) -> list[Memory]:
+        return [m for m in self.active(include_sensitive=True) if mem_id in m.derived_from]
 
     def _row(self, mem_id: str) -> sqlite3.Row:
         return self.conn.execute("SELECT * FROM memories WHERE id = ?", (mem_id,)).fetchone()
@@ -268,5 +302,6 @@ class MemoryStore:
         return Memory(id=row["id"], type=row["type"], content=content, source=row["source"],
                       confidence=row["confidence"], sensitive=bool(row["sensitive"]), status=row["status"],
                       entities=json.loads(ents), supersedes=row["supersedes"],
+                      derived_from=json.loads(row["derived_from"]),
                       source_message_id=row["source_message_id"], created_at=row["created_at"],
                       updated_at=row["updated_at"])
