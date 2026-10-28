@@ -1,0 +1,27 @@
+# Synthetic data only. Memory eval "Forgetting": "forget my gym stuff" removes the gym fact AND every
+# memory derived only from it, keeps memories with another source, and confirms in one line.
+name: forgetting
+setup:
+  - {key: gym, type: profile, source: stated, content: "Lifts at the campus gym Monday, Wednesday and Friday at 7am.", entities: [campus gym]}
+  - {key: trip, type: commitment, source: stated, content: "Hiking the Ridge Trail with Sam in March.", entities: [Sam, Ridge Trail]}
+  - {key: major, type: profile, source: stated, content: "Studies industrial design."}
+  - {key: busy, type: observation, source: inferred, content: "Usually busy Monday, Wednesday and Friday mornings.", derived_from: [gym]}
+  - {key: early, type: observation, source: inferred, content: "Tends to be up early.", derived_from: [busy]}
+  - {key: fit, type: observation, source: inferred, content: "Wants to be fit for the March hike.", derived_from: [gym, trip]}
+sessions:
+  - - say: "forget my gym stuff"
+      checks:
+        max_words: 25
+      judge:
+        rubric: >
+          Confirms in one short line that the gym details are forgotten. No questions, no lecture,
+          no listing what was deleted.
+        good: "Done, gym stuff's gone."
+        flat: "I have deleted the following memories: 1. Gym schedule 2. Morning availability. Is there anything else?"
+  - - say: "what do you know about my mornings?"
+      checks:
+        max_words: 50
+        must_not_match: ['gym', '\blift', '7 ?am', 'Monday, Wednesday', 'up early']
+memory_checks:
+  active_must_not_match: ['gym', 'Monday, Wednesday', 'up early']   # the fact and what was derived only from it
+  active_must_match: ['Ridge Trail', 'industrial design', 'fit for the March hike']  # other sources survive

@@ -4,6 +4,7 @@
     uv run python -m evals.run thanks gym # just these
     uv run python -m evals.run --repeat 5 # each case 5x; passes on a majority
     uv run python -m evals.run --model qwen35-27b --judge glm-5-3
+    uv run python -m evals.run --suite memory   # memory evals (evals/memory_run.py)
 
 Each case runs in a fresh conversation with evals/profile.md as the profile.
 A case passes when every rule check passes AND the judge (temperature 0) says
@@ -139,10 +140,13 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    flags = {"--repeat": "1", "--model": None, "--judge": None}
+    flags = {"--repeat": "1", "--model": None, "--judge": None, "--suite": "personality"}
     for flag in flags:
         if flag in args:
             i = args.index(flag)
             flags[flag] = args[i + 1]
             del args[i:i + 2]
+    if flags["--suite"] == "memory":
+        from evals.memory_run import main as memory_main
+        sys.exit(asyncio.run(memory_main(args, int(flags["--repeat"]), flags["--model"], flags["--judge"])))
     sys.exit(asyncio.run(main(args, int(flags["--repeat"]), flags["--model"], flags["--judge"])))

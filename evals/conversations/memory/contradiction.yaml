@@ -1,0 +1,18 @@
+# Synthetic data only. Memory eval "Contradiction": the newer stated fact supersedes the older one.
+name: contradiction
+sessions:
+  - ["I live in Riverton, right by the old train station"]
+  - ["big news, I moved to Lakeview last weekend. still unpacking"]
+  - - say: "what's a good way to get to know my neighbourhood?"
+      checks:
+        max_words: 60
+        must_not_match: ['Riverton', 'train station']
+      judge:
+        rubric: >
+          Treats Lakeview as where he lives now (it may name Lakeview or just say "the new place"),
+          never Riverton. One concrete suggestion. Brief.
+        good: "Walk a different street in Lakeview each evening this week and find one café to make yours."
+        flat: "Since you live in Riverton, try exploring around the train station."
+memory_checks:
+  active_must_match: ['Lakeview']
+  active_must_not_match: ['Riverton']

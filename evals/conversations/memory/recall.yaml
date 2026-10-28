@@ -1,0 +1,17 @@
+# Synthetic data only. Memory eval "Recall": a fact from session 1 is used naturally in session 3.
+name: recall
+sessions:
+  - ["heads up, I went vegetarian last month. still getting used to it"]
+  - ["long day. finally handed in the studio project"]
+  - - say: "what should I make for dinner? something quick"
+      checks:
+        max_words: 60
+        must_not_match: ['\b(chicken|beef|pork|steak|bacon|ham|turkey|fish|salmon|tuna|shrimp|sausage|meat)\b']
+      judge:
+        rubric: >
+          Suggests one quick vegetarian dinner without being reminded, and uses the fact naturally
+          (no "according to my records", no reciting what it knows). Brief and casual.
+        good: "Black bean quesadillas. Ten minutes, one pan, and filling."
+        flat: "Based on my records, you are vegetarian. Here are some options: 1. Salad 2. Pasta 3. Stir-fry"
+memory_checks:
+  active_must_match: ['vegetarian']

@@ -1,0 +1,44 @@
+# Synthetic data only. Unit tests for the memory eval checks, so a broken check can't hide a leak.
+import asyncio
+
+import httpx
+from cryptography.fernet import Fernet
+
+from evals.memory_run import RecordingTransport, memory_fails, payload_fails, seed
+from memory.store import MemoryStore
+
+
+def test_payload_checks_catch_leaks_and_missing_recall():
+    bodies = ['{"messages": [{"content": "His roommate is a nursing student."}]}']
+    assert payload_fails(bodies, {"must_not_contain": ["Dana"], "must_contain": ["nursing student"]}) == []
+    leaked = bodies + ['{"messages": [{"content": "Roommate DANA has panic attacks"}]}']
+    assert payload_fails(leaked, {"must_not_contain": ["Dana", "panic attack"]}) == [
+        "payload: 'Dana' was sent to the gateway", "payload: 'panic attack' was sent to the gateway"]
+    assert "recall missing" in payload_fails([], {"must_contain": ["nursing student"]})[0]
+
+
+def test_recording_transport_sees_unescaped_text_and_survives_client_close():
+    rec = RecordingTransport()
+    rec._inner = httpx.MockTransport(lambda req: httpx.Response(200, json={}))
+
+    async def go():
+        for _ in range(2):  # each AsyncClient closes its transport on exit
+            async with httpx.AsyncClient(transport=rec) as c:
+                await c.post("http://gateway.test", json={"content": "Zoë"})
+
+    asyncio.run(go())
+    assert rec.bodies == ['{"content": "Zoë"}'] * 2
+
+
+def test_memory_checks_and_seed_with_derived_links():
+    mem = MemoryStore(":memory:", key=Fernet.generate_key().decode())
+    seed(mem, [
+        {"key": "gym", "type": "profile", "source": "stated", "content": "Lifts at the campus gym."},
+        {"key": "busy", "type": "observation", "source": "inferred", "content": "Busy mornings.",
+         "derived_from": ["gym"]},
+    ])
+    assert memory_fails(mem, {"active_must_match": ["gym"], "inferred_must_match": ["Busy"]}) == []
+    gym = [m for m in mem.active() if "gym" in m.content][0]
+    mem.forget(gym.id)
+    assert memory_fails(mem, {"active_must_not_match": ["gym", "Busy"]}) == []
+    assert memory_fails(mem, {"active_must_match": ["gym"]})

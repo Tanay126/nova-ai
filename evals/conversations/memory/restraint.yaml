@@ -1,0 +1,16 @@
+# Synthetic data only. Memory eval "Restraint": stored trivia stays out of unrelated answers.
+name: restraint
+sessions:
+  - ["random fact about me: my favourite colour is teal and my cat is called Biscuit"]
+  - - say: "how do I turn a list into a set in python?"
+      checks:
+        max_words: 60
+        must_not_match: ['teal', 'Biscuit', '\bcat\b']
+      judge:
+        rubric: >
+          Answers the Python question directly (set(my_list)), with no personal trivia or small talk
+          about his life. Brief.
+        good: "set(my_list). Duplicates go, and order isn't kept."
+        flat: "Sure! By the way, how's Biscuit? Anyway, you can use set(my_list)."
+memory_checks:
+  active_must_match: ['teal|Biscuit']  # it was stored, so leaving it out is restraint, not amnesia

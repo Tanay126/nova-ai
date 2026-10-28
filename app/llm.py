@@ -169,10 +169,15 @@ class FallbackLLM:
 
 
 def build_llm(model: str | None = None, *, background: bool = False, fallback: bool = True,
-              options: dict | None = None, format: str | None = None) -> LLM:
-    """The configured model. `model` overrides the ID; `background` picks LLM_BACKGROUND_MODEL."""
+              options: dict | None = None, format: str | None = None,
+              transport: httpx.AsyncBaseTransport | None = None) -> LLM:
+    """The configured model. `model` overrides the ID; `background` picks LLM_BACKGROUND_MODEL.
+
+    `transport` lets the memory evals record every request body actually sent.
+    """
     s = get_settings()
-    local = OllamaLLM(s.ollama_base_url, s.ollama_model, s.llm_timeout_s, options=options, format=format)
+    local = OllamaLLM(s.ollama_base_url, s.ollama_model, s.llm_timeout_s, options=options, format=format,
+                      transport=transport)
     if s.llm_provider == "ollama":
         return local
     if s.llm_provider == "asu":
@@ -181,14 +186,16 @@ def build_llm(model: str | None = None, *, background: bool = False, fallback: b
         if problem := thinking_off_problem(model, extra):
             raise LLMError(problem)
         primary = OpenAICompatLLM(s.llm_primary_base_url, s.llm_primary_api_key.get_secret_value(), model, s.llm_timeout_s,
-                                  options={**extra, **(options or {})} or None, format=format)
+                                  options={**extra, **(options or {})} or None, format=format,
+                                  transport=transport)
         if not fallback:
             return primary
         chain: list[LLM] = [primary]
         if s.llm_fallback_model and s.llm_fallback_model != model:
             chain.append(OpenAICompatLLM(s.llm_fallback_base_url or s.llm_primary_base_url,
                                          (s.llm_fallback_api_key or s.llm_primary_api_key).get_secret_value(),
-                                         s.llm_fallback_model, s.llm_timeout_s, options=options, format=format))
+                                         s.llm_fallback_model, s.llm_timeout_s, options=options, format=format,
+                                         transport=transport))
         if s.llm_local_fallback == "ollama":
             chain.append(local)
         return FallbackLLM(*chain) if len(chain) > 1 else primary

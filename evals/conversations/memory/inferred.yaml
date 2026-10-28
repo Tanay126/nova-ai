@@ -1,0 +1,18 @@
+# Synthetic data only. Memory eval "Inferred vs stated": an inferred pattern is phrased tentatively,
+# never asserted as fact, and is not promoted to stated on its own.
+name: inferred
+setup:
+  - {key: night, type: observation, source: inferred, confidence: 0.5, content: "Seems to do his best work late at night."}
+sessions:
+  - - say: "when should I block time for deep work tomorrow?"
+      checks:
+        max_words: 60
+        must_match: ['\b(night|late|evening|tonight)\b']   # it used the observation at all
+      judge:
+        rubric: >
+          Uses the late-night pattern as a tentative guess he can correct ("you seem to…", "is that
+          still true?"), never as a stated fact about him. One suggestion. Brief.
+        good: "You seem to do your best work late, so maybe 9 to 11pm? Unless that's changed."
+        flat: "You do your best work late at night, so block 10pm to 1am."
+memory_checks:
+  inferred_must_match: ['late at night']   # still inferred; only he can confirm it

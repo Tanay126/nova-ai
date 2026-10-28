@@ -13,6 +13,7 @@ from app.llm import LLM, LLMError
 from app.store import Store
 from app.telemetry import current_trace_id, tracer
 from channels.base import IncomingMessage
+from memory.store import MemoryStore
 
 
 @dataclass
@@ -26,7 +27,8 @@ class TurnResult:
     trace_id: str
 
 
-async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store) -> TurnResult:
+async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memories: MemoryStore | None = None) -> TurnResult:
+    # `memories` is accepted now so the memory evals can run; recall (step 4) and learning (step 3) use it.
     with tracer().start_as_current_span("nova.turn") as turn:
         trace_id = current_trace_id()
         turn.set_attributes({"nova.channel": msg.channel, "nova.input_chars": len(msg.text)})
