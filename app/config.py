@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     db_path: str = "data/nova.db"
     traces_path: str = "data/traces.jsonl"  # one JSON line per span; empty disables
 
+    # Memory (Phase 2). Fernet key that encrypts sensitive memories at rest. Losing it loses them.
+    memory_key: SecretStr = SecretStr("")
+
     # Safety
     kill_switch: bool = False  # pauses proactive activity and all write tools
 
