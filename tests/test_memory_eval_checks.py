@@ -42,3 +42,12 @@ def test_memory_checks_and_seed_with_derived_links():
     mem.forget(gym.id)
     assert memory_fails(mem, {"active_must_not_match": ["gym", "Busy"]}) == []
     assert memory_fails(mem, {"active_must_match": ["gym"]})
+
+
+def test_control_must_reach_chat_not_just_extractor():
+    extractor = ['{"content": "m1: [person, stated] His roommate is a nursing student."}']
+    checks = {"must_not_contain": ["Dana"], "must_contain": ["nursing student"]}
+    assert payload_fails(extractor, checks, chat_bodies=[]) == [
+        "payload: 'nursing student' never reached the chat model (recall missing?)"]
+    leak = payload_fails(['{"content": "Dana"}'], checks, chat_bodies=['nursing student'])
+    assert leak == ["payload: 'Dana' was sent to the gateway"]  # leaks count from any request

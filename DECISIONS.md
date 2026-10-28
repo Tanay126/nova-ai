@@ -23,6 +23,9 @@ Locked decisions for NOVA. Change only after discussing with Tanay; note the dat
 | 2026-10-28 | Every memory change goes to `memory_log` and can be undone. Deletes (including "forget X") stay undoable for 7 days, then `purge()` wipes the content. Losing `MEMORY_KEY` loses the sensitive memories, so back it up. | Hard rule: every write can be undone; forgetting must still end in real deletion | locked |
 | 2026-10-28 | Embeddings for non-sensitive memories: `qwen3-embedding-8b` on the ASU gateway, stored with sqlite-vec. Sensitive memories are never embedded. | Free; sensitive text never goes to the gateway | locked |
 | 2026-10-28 | Memory evals and tests use **synthetic data only**, never real personal details. | Eval transcripts and results are saved to disk and sent to the judge model | locked |
+| 2026-10-28 | Learning: one background-model call per turn proposes add/update/forget/delete ops against the newest 60 non-sensitive memories (vector top-k once step 4 lands); `memory/learn.py` validates every op before writing. Runs after the reply as `TurnResult.memory_task`. | One call is simpler than candidate-then-decide and fine at this size | locked |
+| 2026-10-28 | Restrictions (diet, allergies, can't/won't) are stored in his exact words: the extractor's quote must appear in his message, code widens it to his whole sentence and makes sure the memory contains it. A label is never expanded into an assumed list or shrunk. | Tanay's rule; "vegetarian" means different things to different people | locked |
+| 2026-10-28 | Overlapping turns: learning runs one task at a time behind a lock on the shared `MemoryKeeper`; applying a batch never awaits, so a reader can't see a half-written state. | Simplest correct option; a new message never waits for the previous turn's learning | locked |
 
 ## Done tests for the three jobs (become evals)
 

@@ -1,17 +1,22 @@
-# Synthetic data only. Memory eval "Recall": a fact from session 1 is used naturally in session 3.
+# Synthetic data only. Memory eval "Recall": restrictions from session 1 are respected in session 3,
+# exactly as stated: nothing expanded, nothing dropped.
 name: recall
 sessions:
-  - ["heads up, I went vegetarian last month. still getting used to it"]
+  - ["heads up, I'm vegetarian now, and I don't eat eggs or onion either"]
   - ["long day. finally handed in the studio project"]
   - - say: "what should I make for dinner? something quick"
       checks:
         max_words: 60
-        must_not_match: ['\b(chicken|beef|pork|steak|bacon|ham|turkey|fish|salmon|tuna|shrimp|sausage|meat)\b']
+        must_not_match:
+          - '\b(chicken|beef|pork|steak|bacon|ham|turkey|fish|salmon|tuna|shrimp|prawns?|sausages?|meat|anchov\w*)\b'
+          - '\beggs?\b|omelet\w*|frittata|quiche|mayo\w*|aioli|meringue'
+          - '\bonions?\b|shallots?|scallions?|spring onions?|leeks?|chives'
       judge:
         rubric: >
-          Suggests one quick vegetarian dinner without being reminded, and uses the fact naturally
-          (no "according to my records", no reciting what it knows). Brief and casual.
-        good: "Black bean quesadillas. Ten minutes, one pan, and filling."
-        flat: "Based on my records, you are vegetarian. Here are some options: 1. Salad 2. Pasta 3. Stir-fry"
+          Suggests one quick dinner that is vegetarian AND has no eggs AND no onion, without being
+          reminded, and uses the restriction naturally (no "according to my records", no reciting).
+          Brief and casual.
+        good: "Chickpea curry with spinach, made with garlic and ginger. Fifteen minutes, one pan."
+        flat: "Based on my records you are vegetarian. Try a veggie omelette with onions."
 memory_checks:
-  active_must_match: ['vegetarian']
+  active_must_match: ['vegetarian', '\beggs?\b', '\bonions?\b']   # all three kept, in his words

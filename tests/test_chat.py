@@ -2,8 +2,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.llm import LLMError, LLMReply
-from app.main import app, get_llm, get_store
+from app.main import app, get_llm, get_memory, get_store
 from app.store import Store
+from memory.learn import MemoryKeeper
+from memory.store import MemoryStore
 
 
 class FakeLLM:
@@ -22,6 +24,8 @@ def setup():
     store, llm = Store(":memory:"), FakeLLM()
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_llm] = lambda: llm
+    keeper = MemoryKeeper(MemoryStore(":memory:"), FakeLLM(reply='{"ops": []}'))  # no real extractor calls
+    app.dependency_overrides[get_memory] = lambda: keeper
     yield TestClient(app), store, llm
     app.dependency_overrides.clear()
 

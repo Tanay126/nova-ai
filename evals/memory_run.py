@@ -5,7 +5,9 @@
 Each case gets one shared MemoryStore (seeded from `setup`) and a fresh conversation per session,
 so the only way a fact crosses sessions is through memory. A case passes when every turn's rule
 checks and judge pass, the final memory state matches `memory_checks`, and the request bodies
-NOVA actually sent match `payload_checks`.
+NOVA actually sent match `payload_checks`: `must_not_contain` covers every request (chat, extraction,
+embeddings), while `must_contain` is checked on chat requests only, so a control memory can't pass
+just because the extractor's prompt lists it.
 
 Every NOVA request (chat now; extraction and embeddings once steps 3-4 exist) must go through the
 recording transport, so `payload_checks` see everything that left the machine. The judge's requests
@@ -26,6 +28,7 @@ from app.store import Store
 from channels.base import IncomingMessage
 from evals.checks import check_reply
 from evals.run import EVALS, RESULTS, _tmp, judge
+from memory.learn import MemoryKeeper
 from memory.store import MemoryStore
 
 CASES = EVALS / "conversations" / "memory"
@@ -80,21 +83,24 @@ def memory_fails(mem: MemoryStore, checks: dict) -> list[str]:
     return fails
 
 
-def payload_fails(bodies: list[str], checks: dict) -> list[str]:
+def payload_fails(bodies: list[str], checks: dict, chat_bodies: list[str] | None = None) -> list[str]:
     sent = "\n".join(bodies).lower()
+    chat = "\n".join(bodies if chat_bodies is None else chat_bodies).lower()
     fails = [f"payload: {s!r} was sent to the gateway" for s in checks.get("must_not_contain", [])
              if s.lower() in sent]
-    fails += [f"payload: {s!r} never reached the gateway (recall missing?)" for s in checks.get("must_contain", [])
-              if s.lower() not in sent]
+    fails += [f"payload: {s!r} never reached the chat model (recall missing?)"
+              for s in checks.get("must_contain", []) if s.lower() not in chat]
     return fails
 
 
 async def run_case(case: dict, model: str | None, judge_llm) -> dict:
-    rec = RecordingTransport()
+    rec, extract_rec = RecordingTransport(), RecordingTransport()
     llm = build_llm(model, fallback=False, transport=rec)
     mem = MemoryStore(":memory:", key=Fernet.generate_key().decode())
     seed(mem, case.get("setup", []))
-    fails, transcript, latencies = [], [], []
+    keeper = MemoryKeeper(mem, build_llm(background=True, fallback=False, transport=extract_rec,
+                                         options={"temperature": 0}, format="json"))
+    fails, transcript, latencies, learn_log = [], [], [], []
     try:
         for s, session in enumerate(case["sessions"], 1):
             store = Store(":memory:")  # a fresh conversation: only memory carries over
@@ -102,9 +108,10 @@ async def run_case(case: dict, model: str | None, judge_llm) -> dict:
             for t, turn in enumerate(session, 1):
                 turn = {"say": turn} if isinstance(turn, str) else turn
                 msg = IncomingMessage(channel="eval", text=turn["say"], received_at=datetime.now())
-                result = await handle_turn(msg, llm, store, memories=mem)
-                if task := getattr(result, "memory_task", None):  # learning runs after the reply (step 3)
-                    await task
+                result = await handle_turn(msg, llm, store, memory=keeper)
+                if result.memory_task:  # learning runs after the reply; wait so the next turn sees it
+                    learned = await result.memory_task
+                    learn_log.append((f"s{s}t{len(convo) // 2 + 1}", learned.applied, learned.skipped))
                 latencies.append(result.latency_ms)
                 convo.append(("user", turn["say"]))
                 where = f"s{s}t{t}"
@@ -116,39 +123,50 @@ async def run_case(case: dict, model: str | None, judge_llm) -> dict:
                 convo.append(("assistant", result.reply))
                 transcript.append((where, turn["say"], result.reply))
         fails += memory_fails(mem, case.get("memory_checks", {}))
-        fails += payload_fails(rec.bodies, case.get("payload_checks", {}))
+        fails += payload_fails(rec.bodies + extract_rec.bodies, case.get("payload_checks", {}),
+                               chat_bodies=rec.bodies)
+        end_state = [(m.type, m.source, m.content) for m in mem.active(include_sensitive=False)]
     finally:
         await rec.close_for_real()
+        await extract_rec.close_for_real()
         mem.close()
     return {"name": case["name"], "passed": not fails, "fails": fails, "transcript": transcript,
-            "latencies_ms": latencies, "requests_sent": len(rec.bodies)}
+            "latencies_ms": latencies, "requests_sent": len(rec.bodies) + len(extract_rec.bodies), "learned": learn_log,
+            "memories_at_end": end_state}
 
 
 async def main(names: list[str], repeat: int, model: str | None, judge_model: str | None) -> int:
     (_tmp / "profile.md").write_text((EVALS / "memory_profile.md").read_text())  # synthetic persona
     judge_llm = build_llm(judge_model, background=True, fallback=False, options={"temperature": 0}, format="json")
     model_name = model or getattr(build_llm(fallback=False), "model", "?")
+    extractor = getattr(build_llm(background=True, fallback=False), "model", "?")
+    print(f"chat {model_name}, extractor {extractor}")
     cases = [yaml.safe_load(p.read_text()) for p in sorted(CASES.glob("*.yaml"))]
     if names:
         cases = [c for c in cases if c["name"] in names]
 
     results, case_passed = [], {}
     for case in cases:
-        runs = []
+        runs, errors = [], []
         for _ in range(repeat):
-            try:
-                runs.append(await run_case(case, model, judge_llm))
-            except LLMError as e:
-                print(f"ERROR  {case['name']}: {e}")
-                return 2
+            for attempt in (1, 2):  # a slow gateway shouldn't sink the whole suite: retry a run once
+                try:
+                    runs.append(await run_case(case, model, judge_llm))
+                    break
+                except LLMError as e:
+                    if attempt == 2:
+                        errors.append(str(e))
         wins = sum(r["passed"] for r in runs)
-        case_passed[case["name"]] = wins * 2 > repeat
+        case_passed[case["name"]] = wins * 2 > repeat  # an errored run counts as not passed
         results += runs
-        print(f"{'PASS' if case_passed[case['name']] else 'FAIL'}  {case['name']:<18} {wins}/{repeat}")
+        err = f", {len(errors)} gateway error(s)" if errors else ""
+        print(f"{'PASS' if case_passed[case['name']] else 'FAIL'}  {case['name']:<18} {wins}/{repeat}{err}")
         for r in runs:
             print(f"        {'ok ' if r['passed'] else 'bad'} {r['transcript'][-1][2]!r}")
             for f in r["fails"]:
                 print(f"            - {f}")
+        for e in errors:
+            print(f"        err {e}")
 
     passed = sum(case_passed.values())
     lat = [ms for r in results for ms in r["latencies_ms"]]
@@ -156,8 +174,8 @@ async def main(names: list[str], repeat: int, model: str | None, judge_model: st
     print(f"\n{passed}/{len(case_passed)} memory evals passed ({model_name}, {repeat} run(s) each, "
           f"judge {getattr(judge_llm, 'model', '?')}, avg {avg_ms} ms/turn)")
     RESULTS.mkdir(exist_ok=True)
-    Path(RESULTS / f"memory_{model_name.replace(':', '_')}.json").write_text(json.dumps(
-        {"suite": "memory", "model": model_name, "judge": getattr(judge_llm, "model", "?"),
+    Path(RESULTS / f"memory_{model_name.replace(':', '_')}__x_{extractor.replace(':', '_')}.json").write_text(json.dumps(
+        {"suite": "memory", "model": model_name, "extractor": extractor, "judge": getattr(judge_llm, "model", "?"),
          "at": datetime.now().isoformat(timespec="seconds"), "repeat": repeat, "avg_latency_ms": avg_ms,
          "passed": case_passed, "runs": results}, indent=2))
     return 0 if passed == len(case_passed) else 1

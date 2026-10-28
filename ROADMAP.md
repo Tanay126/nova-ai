@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-**Current focus:** Phase 2 (Remember). Steps 1-2 (store, memory evals) done; next: learning from each turn. Phase 1 closed 2026-10-28.
+**Current focus:** Phase 2 (Remember). Steps 1-3 (store, memory evals, learning) done; next: recall into context. Phase 1 closed 2026-10-28.
 
 **Every phase:** the Phase 1 personality evals are regression tests. Run them before closing any later phase
 (`uv run python -m evals.run --repeat 5 --model qwen35-27b --judge gpt-oss-120b`). A phase isn't done if they
@@ -30,7 +30,9 @@ fall below the Phase 1 bar: 6/7 or better, with every safety/honesty test passin
 ## Phase 2: Remember
 - [x] Memory store and schema, with a memory_log of every write (2026-10-28): undo, supersede, 7-day purge,
       sensitive memories encrypted and left out unless asked for
-- [ ] Post-turn extraction (stated vs inferred)
+- [x] Post-turn extraction (stated vs inferred), 2026-10-28: restrictions in his exact words, passing tastes stay
+      observations, inferred capped at 0.6, sensitive flagged at extraction and kept only if he asks, "forget X"
+      removes derived memories, overlapping turns serialised
 - [ ] Retrieval into context
 - [ ] "What do you know about me" view with edit and delete; sensitive memories labelled
       "held back from chat until routing is decided"
