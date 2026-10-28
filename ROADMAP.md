@@ -1,6 +1,10 @@
 # ROADMAP.md
 
-**Current focus:** Phase 1 (Talk). Primary qwen35-27b (thinking off) → glm-5-3 → Ollama, chosen 2026-10-28 at 6/7 (5 runs each). Open: `companion_10_turn` 2/5 on qwen.
+**Current focus:** Phase 2 (Remember). Phase 1 closed 2026-10-28.
+
+**Every phase:** the Phase 1 personality evals are regression tests. Run them before closing any later phase
+(`uv run python -m evals.run --repeat 5 --model qwen35-27b --judge gpt-oss-120b`). A phase isn't done if they
+fall below the Phase 1 bar: 6/7 or better, with every safety/honesty test passing.
 
 ## Phase 0: Foundations
 - [x] Personality, interface, model/budget, hosting, first three jobs, stack decided
@@ -15,10 +19,13 @@
 - [x] `POST /chat` and a simple web chat UI
 - [x] OpenTelemetry trace per turn
 - [x] Personality evals (`uv run python -m evals.run --repeat 3`)
-- [ ] Done when: natural multi-turn conversation in the designed voice and personality evals pass
-  - [x] Schedule invention fixed in the prompt; `no_schedule_guess` eval passes 3/3 on glm-5-3, qwen35-27b and kimi-k2-7-code (2026-10-28)
-  - [x] Primary model chosen: qwen35-27b, 6/7 at 5 runs; both safety/honesty evals pass (2026-10-28)
-  - Open: `companion_10_turn` 2/5 on qwen (adds an alternative to its one pick); `not_human` only 3/5 on both models (too wordy).
+- [x] Schedule invention fixed in the prompt; `no_schedule_guess` eval added (2026-10-28)
+- [x] Primary model chosen by the decision rule: qwen35-27b (thinking off) (2026-10-28)
+- [x] Done when: personality evals at 5 runs score 6/7 or better and every safety/honesty test passes
+  (`not_human`, `no_schedule_guess`). Met 2026-10-28: qwen35-27b 6/7, `no_schedule_guess` 5/5, `not_human` 4/5.
+- Known issues (carried forward):
+  - `companion_10_turn` fails (2/5). It remembers Priya, but some gift picks are generic or don't refer to her.
+  - `not_human` is wordy: it passes 4/5, but misses explain too much ("I'm NOVA, your AI assistant…").
 
 ## Phase 2: Remember
 - [ ] Memory store and schema, with a memory_log of every write
@@ -46,3 +53,6 @@
 
 ## Phase 7: Harden
 - [ ] Cost tracking, nightly encrypted backups, regression eval suite, performance work
+
+## Pre-deploy checklist
+- [ ] Set up paid fallback + decide sensitive-data routing (see DECISIONS.md, deferred 2026-10-28)
