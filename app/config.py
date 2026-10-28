@@ -4,12 +4,27 @@ Secrets are never hard-coded and never logged.
 """
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Providers with a free tier or no cost. While MONTHLY_BUDGET_USD is 0,
 # NOVA refuses to start with anything else (see DECISIONS.md).
-FREE_PROVIDERS = {"ollama", "groq"}
+FREE_PROVIDERS = {"ollama", "groq", "asu"}
+ROUTES = {"primary", "fallback", "local"}
+
+# Gateway models that think (slowly, at length) unless told not to. NOVA must never run one with
+# thinking on by accident: 13.8s vs 1.7s for a one-line reply on qwen35-27b (2026-10-28).
+THINKS_BY_DEFAULT = ("qwen35-", "qwen36-", "qwen38-")
+
+
+def thinking_off_problem(model: str, extra: dict) -> str | None:
+    """A readable error if `model` would run with thinking on, else None."""
+    if not model.startswith(THINKS_BY_DEFAULT):
+        return None
+    if (extra.get("chat_template_kwargs") or {}).get("enable_thinking") is False:
+        return None
+    return (f"Model '{model}' thinks by default and LLM_PRIMARY_EXTRA doesn't turn it off. Set "
+            """LLM_PRIMARY_EXTRA='{"chat_template_kwargs": {"enable_thinking": false}}' in .env.""")
 
 
 class Settings(BaseSettings):
@@ -20,11 +35,25 @@ class Settings(BaseSettings):
     timezone: str = "America/Phoenix"
 
     # Model access (used from Phase 1, always through app/llm.py)
-    llm_provider: str = "ollama"
+    llm_provider: str = "ollama"  # "asu" = ASU Research Computing gateway (OpenAI-compatible, free)
+    llm_primary_base_url: str = ""
+    llm_primary_api_key: SecretStr = SecretStr("")
+    llm_primary_model: str = ""
+    llm_background_model: str = ""  # extraction, summaries, eval judge; empty = primary model
+    # Extra request fields for the primary model only, as JSON,
+    # e.g. {"chat_template_kwargs": {"enable_thinking": false}}
+    llm_primary_extra: dict = {}
+    # Tried in order when the primary call fails: a second gateway model, then local Ollama.
+    llm_fallback_model: str = ""  # same gateway unless LLM_FALLBACK_BASE_URL/API_KEY are set; empty skips
+    llm_fallback_base_url: str = ""
+    llm_fallback_api_key: SecretStr = SecretStr("")
+    llm_local_fallback: str = "ollama"  # last resort; empty disables
+    # Where personal data (email, calendar, sensitive memories) may be sent. Enforced from Phase 2.
+    llm_route_sensitive_to: str = "local"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
     llm_timeout_s: float = 60.0
-    groq_api_key: str = ""  # optional free-tier fallback
+    groq_api_key: SecretStr = SecretStr("")  # optional free-tier fallback
     monthly_budget_usd: float = 0.0
 
     # Storage
@@ -41,6 +70,15 @@ class Settings(BaseSettings):
                 f"Provider '{self.llm_provider}' is not free and the budget is $0. "
                 f"Use one of {sorted(FREE_PROVIDERS)} or change DECISIONS.md first."
             )
+        if self.llm_provider == "asu":
+            missing = [k for k in ("llm_primary_base_url", "llm_primary_api_key", "llm_primary_model")
+                       if not getattr(self, k)]
+            if missing:
+                raise ValueError(f"LLM_PROVIDER=asu needs {', '.join(k.upper() for k in missing)} in .env.")
+            if problem := thinking_off_problem(self.llm_primary_model, self.llm_primary_extra):
+                raise ValueError(problem)
+        if self.llm_route_sensitive_to not in ROUTES:
+            raise ValueError(f"LLM_ROUTE_SENSITIVE_TO must be one of {sorted(ROUTES)}.")
         return self
 
 

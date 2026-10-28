@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-**Current focus:** Phase 1 (Talk) built; personality evals not yet passing reliably on llama3.1:8b (5/7 by majority of 3 runs, 2026-10-27).
+**Current focus:** Phase 1 (Talk). ASU gateway, qwen35-27b (thinking off) → glm-5-3 → Ollama, 2026-10-28. Not 7/7 yet: qwen 5/7, glm-5-3 6/7. `companion_10_turn` still hedges even with the one-pick rule.
 
 ## Phase 0: Foundations
 - [x] Personality, interface, model/budget, hosting, first three jobs, stack decided
@@ -16,7 +16,8 @@
 - [x] OpenTelemetry trace per turn
 - [x] Personality evals (`uv run python -m evals.run --repeat 3`)
 - [ ] Done when: natural multi-turn conversation in the designed voice and personality evals pass
-  - Open: `low_day` and `companion_10_turn` fail; the model still sometimes invents schedule details. See DECISIONS.md open question on voice quality.
+  - [x] Schedule invention fixed in the prompt; `no_schedule_guess` eval passes 3/3 on glm-5-3, qwen35-27b and kimi-k2-7-code (2026-10-28)
+  - Open: `companion_10_turn` fails 0/3 on all three gateway models. Memory of Priya works; the voice lists options and asks "what's she into?" instead of committing to one idea.
 
 ## Phase 2: Remember
 - [ ] Memory store and schema, with a memory_log of every write

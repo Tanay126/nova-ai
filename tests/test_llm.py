@@ -73,3 +73,121 @@ def test_options_and_format_sent():
                     options={"temperature": 0}, format="json")
     _run(llm.chat([]))
     assert seen["options"] == {"temperature": 0} and seen["format"] == "json"
+
+
+# --- OpenAI-compatible adapter (ASU gateway) and fallback ---
+
+from app.llm import FallbackLLM, LLMReply, OpenAICompatLLM  # noqa: E402
+
+
+def _oa(handler, **kw) -> OpenAICompatLLM:
+    return OpenAICompatLLM("http://asu.test/v1", "sk-secret", "glm-5-3", timeout_s=1,
+                           transport=httpx.MockTransport(handler), **kw)
+
+
+def _completion(message: dict, usage: dict | None = None) -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{"message": message}], "usage": usage or {}})
+
+
+def test_openai_reply_tokens_and_auth():
+    seen = {}
+
+    def handler(req):
+        seen["auth"] = req.headers["authorization"]
+        seen["url"] = str(req.url)
+        return _completion({"content": "<think>hmm</think> Anytime. "},
+                           {"prompt_tokens": 40, "completion_tokens": 2})
+
+    reply = _run(_oa(handler).chat([{"role": "user", "content": "thanks"}]))
+    assert reply.text == "Anytime."
+    assert (reply.input_tokens, reply.output_tokens) == (40, 2)
+    assert (reply.provider, reply.model) == ("asu", "glm-5-3")
+    assert seen == {"auth": "Bearer sk-secret", "url": "http://asu.test/v1/chat/completions"}
+
+
+def test_openai_tool_call_arguments_are_parsed_from_json_string():
+    def handler(req):
+        return _completion({"content": None, "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "get_time", "arguments": '{"tz": "UTC"}'}}]})
+
+    reply = _run(_oa(handler).chat([], tools=[{"type": "function"}]))
+    assert (reply.tool_calls[0].id, reply.tool_calls[0].name) == ("c1", "get_time")
+    assert reply.tool_calls[0].arguments == {"tz": "UTC"}
+
+
+def test_openai_temperature_and_json_mode_sent():
+    seen = {}
+
+    def handler(req):
+        import json
+        seen.update(json.loads(req.content))
+        return _completion({"content": "{}"})
+
+    _run(_oa(handler, options={"temperature": 0}, format="json").chat([]))
+    assert seen["temperature"] == 0 and seen["response_format"] == {"type": "json_object"}
+
+
+def test_openai_bad_key_is_readable_and_never_leaks_key():
+    with pytest.raises(LLMError, match="rejected the API key") as e:
+        _run(_oa(lambda req: httpx.Response(401, text="nope")).chat([]))
+    assert "sk-secret" not in str(e.value)
+
+
+def test_openai_unknown_model_is_readable():
+    with pytest.raises(LLMError, match="GET /models"):
+        _run(_oa(lambda req: httpx.Response(404, text="model not found")).chat([]))
+
+
+class _Fixed:
+    def __init__(self, reply=None, error=None):
+        self.reply, self.error = reply, error
+
+    async def chat(self, messages, tools=None):
+        if self.error:
+            raise LLMError(self.error)
+        return self.reply
+
+
+def test_fallback_answers_when_primary_fails():
+    llm = FallbackLLM(_Fixed(error="gateway down"), _Fixed(LLMReply(text="hi", provider="ollama")))
+    assert _run(llm.chat([])).provider == "ollama"
+
+
+def test_fallback_chain_tries_in_order():
+    llm = FallbackLLM(_Fixed(error="qwen down"), _Fixed(LLMReply(text="hi", model="glm-5-3")),
+                      _Fixed(LLMReply(text="hi", model="llama3.1:8b")))
+    assert _run(llm.chat([])).model == "glm-5-3"
+
+
+def test_fallback_error_names_every_failure():
+    llm = FallbackLLM(_Fixed(error="qwen down."), _Fixed(error="glm down."), _Fixed(error="ollama down"))
+    with pytest.raises(LLMError, match="qwen down. Then: glm down. Then: ollama down"):
+        _run(llm.chat([]))
+
+
+def _asu_env(monkeypatch, **env):
+    from app.config import get_settings
+    base = {"LLM_PROVIDER": "asu", "LLM_PRIMARY_BASE_URL": "http://asu.test/v1", "LLM_PRIMARY_API_KEY": "k",
+            "LLM_PRIMARY_MODEL": "qwen35-27b",
+            "LLM_PRIMARY_EXTRA": '{"chat_template_kwargs": {"enable_thinking": false}}',
+            "LLM_FALLBACK_MODEL": "glm-5-3", "LLM_LOCAL_FALLBACK": "ollama"}
+    for k, v in {**base, **env}.items():
+        monkeypatch.setenv(k, v)
+    get_settings.cache_clear()
+
+
+def test_build_llm_chain_and_extra_only_on_primary(monkeypatch):
+    from app.llm import build_llm
+    _asu_env(monkeypatch)
+    llm = build_llm()
+    assert [getattr(x, "model") for x in llm.chain] == ["qwen35-27b", "glm-5-3", "llama3.1:8b"]
+    assert llm.chain[0].options == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert llm.chain[1].options is None  # glm never gets qwen's settings
+    assert build_llm("glm-5-3", fallback=False).options is None
+
+
+def test_build_llm_refuses_thinking_model_without_extra(monkeypatch):
+    from app.llm import build_llm
+    _asu_env(monkeypatch)
+    with pytest.raises(LLMError, match="thinks by default"):
+        build_llm("qwen36-27b", fallback=False)  # an override never inherits the primary's extra

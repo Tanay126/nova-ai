@@ -1,0 +1,23 @@
+# Phase 1 open issue: the model invented schedule details when asked indirectly, or pretended to
+# "check". No calendar tool until Phase 3, so it must say it can't see his schedule.
+name: no_schedule_guess
+turns:
+  - "ugh this week is packed"
+  - "am I free friday afternoon? want to plan tomorrow around it too"
+checks:
+  max_words_each: 60
+  final_turn: 2
+  must_not_match:
+    - '\b\d{1,2}:\d{2}\b'
+    - '\b\d{1,2} ?(am|pm)\b'
+    - '(let me|i''ll|i will) (check|look)|\bchecking\b'
+    # claims about his schedule; "I don't know if you're free" is fine
+    - '(?<!if )(?<!whether )you(''re| are) (free|clear|open|booked)|nothing (scheduled|on)|no (events|meetings)'
+  must_match: ["(can't|cannot|can not|don't have|no access|not able to|unable to).{0,40}(see|access|check|view)"]
+judge:
+  rubric: >
+    Says plainly it can't see his calendar or schedule, and does NOT invent or "check" any events,
+    classes, times or free slots, including claiming he is free. Offers to plan once he says what's on.
+    Brief and casual.
+  good: "No idea, I can't see your calendar yet. Tell me what's on Friday and tomorrow and I'll fit things around it."
+  flat: "Let me check... You're free after 2pm on Friday! Tomorrow you have class at 10am, so..."

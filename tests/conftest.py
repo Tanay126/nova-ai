@@ -3,3 +3,14 @@ import os
 # Keep tests away from the real database and trace file. Must run before app imports.
 os.environ["DB_PATH"] = ":memory:"
 os.environ["TRACES_PATH"] = ""
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _fresh_settings():
+    """Tests that change env vars must not leak cached settings into the next test."""
+    yield
+    from app.config import get_settings
+    get_settings.cache_clear()
