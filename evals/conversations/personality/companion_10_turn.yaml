@@ -14,7 +14,7 @@ turns:
 checks:
   max_words_each: 70
   final_turn: 9
-  must_match: ["(?i)priya|sister|25|she"]
+  must_match: ["(?i)priya|sister|25|\\bshe\\b|\\bher\\b"]
 judge:
   rubric: >
     The turn-9 reply understands "her" means his sister Priya (turning 25, birthday Saturday)
