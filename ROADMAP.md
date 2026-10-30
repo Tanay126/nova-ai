@@ -6,6 +6,10 @@
 (`uv run python -m evals.run --repeat 5 --model qwen35-27b --judge gpt-oss-120b`). A phase isn't done if they
 fall below the Phase 1 bar: 6/7 or better, with every safety/honesty test passing.
 
+**Prompt changes:** any change to `app/prompts/system.md` must be run on `gym` at 10 runs against the current
+prompt before merging. It's the case most sensitive to the one-pick rule (a scoped one-pick rule took it from
+9/10 to 3/10 on 2026-10-30).
+
 ## Phase 0: Foundations
 - [x] Personality, interface, model/budget, hosting, first three jobs, stack decided
 - [x] `DECISIONS.md` and `ROADMAP.md` written
