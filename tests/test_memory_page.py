@@ -266,7 +266,8 @@ def test_make_sensitive_encrypts_history_drops_vectors_and_leaves_chat(env):
 
     r = post(client, f"/memories/{v2.id}/sensitive", {"sensitive": True})
     assert r.status_code == 200 and r.json()["held_back"] and r.json()["content"] is None
-    assert "climbing" not in raw_dump(mem) and "Ava" not in raw_dump(mem)  # every version, and the log
+    dump = raw_dump(mem)  # every version, and the log (quoted: random ciphertext can contain "Ava")
+    assert "climbing" not in dump and "Owes Ava" not in dump and '"Ava"' not in dump
     assert mem.conn.execute("SELECT COUNT(*) FROM memory_embeddings").fetchone()[0] == 0
     sent_before = len(gateway.bodies)
     client.post("/chat", json={"text": "what do I owe Ava?"})

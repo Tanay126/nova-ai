@@ -246,7 +246,8 @@ def test_making_sensitive_encrypts_every_version_and_drops_vectors(mem):
     v3 = mem.set_sensitive(v2.id, True)
     assert v3.sensitive and v3.content == "Ava from the climbing club owes him $60." and v3.supersedes == v2.id
     dump = "\n".join(str(tuple(r)) for r in mem.conn.execute("SELECT * FROM memories"))
-    assert "climbing" not in dump and "Ava" not in dump  # no version keeps the text or the name in plaintext
+    # no version keeps the text or the name in plaintext (quoted: random ciphertext can contain "Ava")
+    assert "climbing" not in dump and "Ava from" not in dump and '"Ava"' not in dump
     assert all(_raw(mem, i)["sensitive"] for i in (v1.id, v2.id, v3.id))
     assert _vectors(mem) == set()
     assert mem.get(v1.id).content.endswith("$40.")  # still readable with the key

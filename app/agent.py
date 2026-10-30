@@ -23,6 +23,12 @@ from memory.learn import LearnResult, MemoryKeeper
 
 # "forget my gym stuff", "can you forget what I said about Sam"; not "I always forget my keys" or "don't forget".
 FORGET_REQUEST = re.compile(r"(^|[.!?]\s+|\b(please|pls|can you|could you|just)\s+)forget\b", re.I)
+# The whole message is one forget request ("forget my gym stuff", "can you forget what I said about Sam?"):
+# then the reply is built in code, not by the model. Anything else in the message keeps the model reply.
+ONLY_FORGET = re.compile(r"^\s*(?:(?:please|pls|can you|could you|just|nova,?)\s+)*forget\b[^.!?;\n]*[.!?]*\s*$", re.I)
+ANOTHER_REQUEST = re.compile(
+    r"(?:\b(?:and|then|also|but|plus)|,)\s+(?:what|how|why|when|where|who|which|can|could|would|should|will|do|does|"
+    r"is|are|tell|give|help|remind|make|find|show|let|add|plan|write|suggest|recommend)\b", re.I)
 LABEL_WORDS = 8  # a forgotten memory is named by its first few words, enough to confirm without reciting it
 
 
@@ -63,21 +69,52 @@ async def _learn(memory: MemoryKeeper, text: str, reply: str, message_id: int, s
     return res
 
 
-def forget_note(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
-    """What a forget request removed, for this turn's prompt: a count, plus labels for non-sensitive memories only."""
+def _forgotten(memory: MemoryKeeper, learned: LearnResult) -> tuple[list[str], int]:
+    """What a forget request removed: labels (first LABEL_WORDS words) for non-sensitive memories, and how many
+    sensitive ones, which are never named."""
     ids = [i for a in learned.applied if a.startswith("forget ") for i in a.split(" ", 1)[1].split(",")]
-    if not ids:
-        return ("He asked you to forget something, but nothing you remember matched it. Say so in one short "
-                "line."), 0
     gone = [memory.store.get(i) for i in ids]
     labels = [" ".join(m.content.rstrip(".").split()[:LABEL_WORDS]) for m in gone if not m.sensitive]
-    private = sum(m.sensitive for m in gone)
+    return labels, sum(m.sensitive for m in gone)
+
+
+def _memories(n: int) -> str:
+    return f"{n} memor{'y' if n == 1 else 'ies'}"
+
+
+def only_forget(text: str) -> bool:
+    return bool(ONLY_FORGET.match(text)) and not ANOTHER_REQUEST.search(text)
+
+
+def forget_reply(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
+    """The whole reply to a message that is only a forget request, built in code: a count, labels for
+    non-sensitive memories, a number for sensitive ones, the undo sentence only when the page is on, no question."""
+    labels, private = _forgotten(memory, learned)
+    n = len(labels) + private
+    if not n:
+        return "Nothing I remember matched that, so nothing was removed.", 0
+    if labels:
+        extra = f"; plus {private} private one{'s' * (private > 1)}" if private else ""
+        line = f"Done, forgot {_memories(n)}: " + "; ".join(labels) + extra
+    else:
+        line = f"Done, forgot {private} private memor{'y' if private == 1 else 'ies'}"
+    undo = " You can undo this on the memory page for 7 days." if local_ui_enabled() else ""
+    return line + "." + undo, n
+
+
+def forget_note(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
+    """What a forget request removed, for this turn's prompt when the message asks for more than the forget."""
+    labels, private = _forgotten(memory, learned)
+    n = len(labels) + private
+    if not n:
+        return ("He asked you to forget something, but nothing you remember matched it. Say so in one short "
+                "line."), 0
     what = "; ".join(labels) + (f"; plus {private} private one{'s' * (private > 1)}" if private else "")
     # Undo is only mentioned when he can reach it: the memory page is off unless NOVA_LOCAL_UI=1.
     undo = ", and that he can undo it on the memory page for 7 days" if local_ui_enabled() else ""
-    return (f"Just now you forgot {len(gone)} memor{'y' if len(gone) == 1 else 'ies'} as he asked ({what}). "
+    return (f"Just now you forgot {_memories(n)} as he asked ({what}). "
             f"Confirm in one short line that it's gone, naming it in a few words{undo}; don't list them, "
-            "no question."), len(gone)
+            "no question."), n
 
 
 async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None = None) -> TurnResult:
@@ -92,12 +129,23 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
         user_msg_id = store.add("user", msg.text, msg.channel, trace_id=trace_id)
 
         # A forget runs before the reply, so the reply can confirm what actually went (and recall can't bring it back).
-        learned, note = None, None
+        learned, note, fixed = None, None, None
         if memory and FORGET_REQUEST.search(msg.text):
             learned = await _learn(memory, msg.text, "(not replied yet)", user_msg_id, store)
-            note, forgot = forget_note(memory, learned)
+            if only_forget(msg.text):  # nothing else asked: the confirmation is built in code, no model call
+                fixed, forgot = forget_reply(memory, learned)
+            else:
+                note, forgot = forget_note(memory, learned)
         else:
             forgot = 0
+        if fixed is not None:
+            turn.set_attribute("nova.reply", "forget-confirmation")
+            reply_id = store.add("assistant", fixed, msg.channel, trace_id=trace_id, provider="nova",
+                                 model="forget-confirmation", input_tokens=0, output_tokens=0, latency_ms=0)
+            if learned.removed or learned.sensitive_added:  # it names what went; _learn already hid the request
+                store.hide([reply_id])
+            return TurnResult(fixed, "nova", "forget-confirmation", 0, 0, 0, trace_id, _done(learned),
+                              forgot=forgot)
 
         recalled, recall_ms = None, 0
         if memory and memory.recaller:
@@ -139,8 +187,7 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
         if learned is not None:  # learned before the reply existed, so hide the reply here if needed
             if learned.sensitive_added or learned.removed:
                 store.hide([reply_id])
-            task = asyncio.get_running_loop().create_future()
-            task.set_result(learned)
+            task = _done(learned)
         else:
             task = asyncio.create_task(_learn(memory, msg.text, reply.text, user_msg_id, store, reply_id)) \
                 if memory else None
@@ -149,6 +196,12 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
         return TurnResult(reply.text, reply.provider, reply.model,
                           reply.input_tokens, reply.output_tokens, latency_ms, trace_id, task, recall_ms,
                           [(r.why, r.memory.content) for r in recalled.items] if recalled else [], forgot)
+
+
+def _done(learned: LearnResult) -> asyncio.Future:
+    task = asyncio.get_running_loop().create_future()
+    task.set_result(learned)
+    return task
 
 
 def _local(t: datetime) -> datetime:

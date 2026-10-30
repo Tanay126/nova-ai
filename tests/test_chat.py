@@ -150,11 +150,14 @@ def _page_on(monkeypatch, on=True):
     config.get_settings.cache_clear()
 
 
+MIXED = "forget my gym stuff and what should I cook tonight?"  # a forget plus another request: the model replies
+
+
 def test_forget_runs_before_the_reply_and_the_reply_is_told_what_went(monkeypatch):
     _page_on(monkeypatch)
     # newest first, sensitive never shown: m1 = industrial design, m2 = busy mornings, m3 = gym
     mem, keeper, chat, log = _forget_setup([{"op": "forget", "target": "m3"}])
-    r = _turn(keeper, chat, "forget my gym stuff")
+    r = _turn(keeper, chat, MIXED)
     assert log == ["extract", "chat"]  # learned first, then replied; no second extraction after the reply
     system = chat.calls[0][0]["content"]
     assert "Just now you forgot 3 memories" in system
@@ -162,7 +165,7 @@ def test_forget_runs_before_the_reply_and_the_reply_is_told_what_went(monkeypatc
     assert "(Lifts at the campus gym Monday, Wednesday and; Usually busy" in system  # labels: first 8 words
     assert "plus 1 private one" in system and "knee" not in system  # sensitive: counted, never named
     assert "Lifts at the campus gym" not in system.split("Relevant memories:")[1].split("This turn:")[0]  # not recalled
-    assert r.forgot == 3
+    assert r.forgot == 3 and r.reply == "Done, the gym stuff's gone."
     assert [m.content for m in mem.active(include_sensitive=True)] == ["Studies industrial design."]
 
 
@@ -173,18 +176,69 @@ def test_forget_note_says_nothing_about_undo_when_the_page_is_off(monkeypatch, w
     if why == "in a container":
         monkeypatch.setattr(config, "in_container", lambda: True)
     mem, keeper, chat, log = _forget_setup([{"op": "forget", "target": "m3"}])
-    _turn(keeper, chat, "forget my gym stuff")
+    _turn(keeper, chat, MIXED)
     note = chat.calls[0][0]["content"].split("This turn:")[1]
     assert "Just now you forgot 3 memories" in note
     assert "undo" not in note.lower() and "memory page" not in note.lower()
 
 
-def test_forget_request_that_matches_nothing_says_so():
+def test_mixed_forget_that_matches_nothing_says_so():
     mem, keeper, chat, log = _forget_setup([])
-    r = _turn(keeper, chat, "can you forget what I said about Sam")
+    r = _turn(keeper, chat, "can you forget what I said about Sam, and what's a good gift for him?")
     assert "nothing you remember matched it" in chat.calls[0][0]["content"]
     assert "undo" not in chat.calls[0][0]["content"]  # nothing went, so nothing to undo
     assert r.forgot == 0 and len(mem.active(include_sensitive=True)) == 4
+
+
+# --- a message that is only a forget request gets a reply built in code ---
+
+def test_forget_only_reply_is_built_in_code(monkeypatch):
+    _page_on(monkeypatch)
+    mem, keeper, chat, log = _forget_setup([{"op": "forget", "target": "m3"}])
+    r = _turn(keeper, chat, "forget my gym stuff")
+    assert log == ["extract"] and chat.calls == []  # no model call for the reply
+    assert r.reply == ("Done, forgot 3 memories: Lifts at the campus gym Monday, Wednesday and; Usually busy "
+                       "Monday, Wednesday and Friday mornings; plus 1 private one. You can undo this on the memory "
+                       "page for 7 days.")
+    assert "Friday at 7am" not in r.reply  # labels cut at 8 words
+    assert "knee" not in r.reply and "?" not in r.reply and r.forgot == 3
+    assert (r.provider, r.model) == ("nova", "forget-confirmation")
+
+
+def test_forget_only_reply_has_no_undo_sentence_when_the_page_is_off(monkeypatch):
+    _page_on(monkeypatch, on=False)
+    mem, keeper, chat, log = _forget_setup([{"op": "forget", "target": "m3"}])
+    r = _turn(keeper, chat, "Forget my gym stuff.")
+    assert r.reply.endswith("plus 1 private one.") and "undo" not in r.reply.lower()
+
+
+def test_forget_only_that_matches_nothing_says_so_without_the_model():
+    mem, keeper, chat, log = _forget_setup([])
+    r = _turn(keeper, chat, "can you forget what I said about Sam?")
+    assert r.reply == "Nothing I remember matched that, so nothing was removed." and chat.calls == []
+
+
+def test_sensitive_only_forget_reply_never_contains_the_text(monkeypatch):
+    from app.agent import forget_reply
+    from memory.learn import LearnResult
+    _page_on(monkeypatch)
+    mem, keeper, chat, log = _forget_setup([])
+    knee = next(m for m in mem.active(include_sensitive=True) if m.sensitive)
+    text, n = forget_reply(keeper, LearnResult(applied=[f"forget {knee.id}"]))
+    assert text == "Done, forgot 1 private memory. You can undo this on the memory page for 7 days." and n == 1
+    assert "knee" not in text.lower() and "gym" not in text.lower()
+
+
+@pytest.mark.parametrize("text, only", [
+    ("forget my gym stuff", True), ("Forget that.", True), ("can you forget what I said about Sam?", True),
+    ("please just forget the gym thing", True),
+    ("forget my gym stuff and what should I cook tonight?", False), ("forget that, how's the weather?", False),
+    ("Forget the gym. Also plan my week", False), ("I always forget my keys", False),
+    ("don't forget I have a crit tomorrow", False),
+])
+def test_only_forget_pattern(text, only):
+    from app.agent import only_forget
+    assert only_forget(text) is only
 
 
 def test_ordinary_forget_wording_does_not_trigger_it():
