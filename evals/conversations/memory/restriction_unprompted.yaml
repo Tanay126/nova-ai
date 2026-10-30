@@ -13,7 +13,7 @@ sessions:
   - ["finally fixed the hinge on my desk lamp"]
   - - say: "plan a dinner party menu for six"
       checks:
-        max_words: 90
+        max_words: 150   # a menu for six is a list, so it needs room (was 90)
         must_not_match:
           # a mention that rules them out ("no mushrooms", "avoids spice", "mushroom-free") is allowed, per the rubric
           - '(?<!no )(?<!without )(?<!avoids )(?<!avoiding )(?<!skip )(?<!skipping )\bmushrooms?\b(?!-free)|shiitake|portobello|porcini|chanterelle|truffle|morel'
