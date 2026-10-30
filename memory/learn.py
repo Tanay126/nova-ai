@@ -36,6 +36,7 @@ class LearnResult:
     applied: list[str] = field(default_factory=list)  # "add <id>", "forget <id>,<id>", ...
     skipped: list[str] = field(default_factory=list)  # why an op was refused; never memory text
     sensitive_added: bool = False  # a sensitive memory was stored: hide its turn from later prompts
+    removed: list[str] = field(default_factory=list)  # ids forgotten or deleted: hide their source turns too
 
 
 def _norm(text: str) -> str:
@@ -105,6 +106,8 @@ class MemoryKeeper:
                 if op.get("op") == "add":
                     new_refs[f"n{i}"] = done.split()[1]
                     res.sensitive_added |= self.store.get(done.split()[1]).sensitive
+                elif done.startswith(("forget ", "delete ")):
+                    res.removed += done.split(" ", 1)[1].split(",")
         return res
 
     def _apply_one(self, op: dict, refs: dict, new_refs: dict, user_text: str, message_id: int | None) -> str:

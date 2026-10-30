@@ -68,6 +68,16 @@ class Store:
         with self.conn:
             self.conn.executemany("UPDATE messages SET hidden = 1 WHERE id = ?", [(i,) for i in ids])
 
+    def with_replies(self, ids: list[int]) -> list[int]:
+        """These messages plus NOVA's reply to each (the assistant message from the same turn's trace)."""
+        if not ids:
+            return []
+        marks = ",".join("?" * len(ids))
+        rows = self.conn.execute(
+            f"SELECT r.id FROM messages u JOIN messages r ON r.trace_id = u.trace_id AND r.role = 'assistant' "
+            f"WHERE u.id IN ({marks}) AND u.trace_id IS NOT NULL", list(ids)).fetchall()
+        return sorted(set(ids) | {r["id"] for r in rows})
+
     def hide_all(self) -> int:
         """Hide every message saved so far. Returns how many were newly hidden."""
         with self.conn:

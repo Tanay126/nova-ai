@@ -218,13 +218,16 @@ def forget_preview(mem_id: str, _: Empty, mem: MemoryStore = Depends(get_mem)) -
 
 
 @api.post("/memories/{mem_id}/forget")
-def forget(mem_id: str, body: ForgetIn, mem: MemoryStore = Depends(get_mem)) -> dict:
+def forget(mem_id: str, body: ForgetIn, mem: MemoryStore = Depends(get_mem), chat: Store = Depends(get_store)) -> dict:
+    """Deletes, then hides the turns every removed memory (and its earlier versions) came from. Undo won't unhide."""
     try:
         if mem.forget_preview(mem_id) != body.expect:
             raise HTTPException(409, "What this would delete changed since you looked. Review it again.")
-        return {"deleted": mem.forget(mem_id, actor="user")}
+        deleted = mem.forget(mem_id, actor="user")
     except MemoryStoreError as e:
         raise _fail(e) from None
+    chat.hide(chat.with_replies(mem.source_message_ids(deleted)))
+    return {"deleted": deleted}
 
 
 def _undo_problem(entry: dict, mem: MemoryStore, now: datetime) -> str | None:

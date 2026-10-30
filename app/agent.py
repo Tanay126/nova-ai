@@ -48,8 +48,12 @@ async def _learn(memory: MemoryKeeper, text: str, reply: str, message_id: int, s
         # counts only: memory text never goes on a span
         span.set_attributes({"nova.memory.applied": len(res.applied), "nova.memory.skipped": len(res.skipped),
                              "nova.memory.sensitive_added": res.sensitive_added})
-    if res.sensitive_added:  # what he typed this turn (and the reply to it) never goes in a prompt again
-        store.hide([message_id] + ([reply_id] if reply_id else []))
+    if res.sensitive_added or res.removed:
+        # Never in a prompt again: this turn (it holds sensitive text, or a forget request naming what went),
+        # and for anything forgotten or deleted, the turns it was learned from (his message and NOVA's reply).
+        # Undo doesn't unhide them.
+        hide = [message_id, reply_id] + store.with_replies(memory.store.source_message_ids(res.removed))
+        store.hide([i for i in hide if i is not None])
     if memory.recaller and res.applied:  # embed what was just learned now, not before the next reply
         with tracer().start_as_current_span("memory.embed") as span:
             try:
@@ -133,7 +137,7 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
                              model=reply.model, input_tokens=reply.input_tokens,
                              output_tokens=reply.output_tokens, latency_ms=latency_ms)
         if learned is not None:  # learned before the reply existed, so hide the reply here if needed
-            if learned.sensitive_added:
+            if learned.sensitive_added or learned.removed:
                 store.hide([reply_id])
             task = asyncio.get_running_loop().create_future()
             task.set_result(learned)

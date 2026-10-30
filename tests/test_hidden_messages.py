@@ -146,3 +146,50 @@ def test_older_messages_table_gets_the_hidden_column(tmp_path):
     assert s.recent()[0]["hidden"] == 0 and len(s.for_prompt()) == 1
     s.hide_all()
     assert s.for_prompt() == [] and len(s.recent()) == 1
+
+
+# --- forgetting hides what it removed (step 5 follow-up) ---
+
+GYM = {"op": "add", "type": "profile", "content": "Lifts at the made-up Ironbark gym at 7am.", "source": "stated",
+       "entities": ["Ironbark"]}
+
+
+def test_forget_hides_source_turns_earlier_versions_the_request_and_the_confirmation(make):
+    moved = {"op": "update", "target": "m1", "content": "Lifts at the made-up Ironbark gym at 6am.",
+             "source": "stated"}
+    gateway, mem, chat_store = make(
+        ["Ironbark at 7, solid.", "6am, brave.", "Oolong, good pick.", "Done, your Ironbark sessions are gone.",
+         "Maybe a long walk."],
+        extractor_ops=[[GYM], [moved], [], [{"op": "forget", "target": "m1"}], []])
+    with client() as c:
+        c.post("/chat", json={"text": "I lift at the made-up Ironbark gym at 7am."})
+        c.post("/chat", json={"text": "Actually I moved my Ironbark sessions to 6am."})
+        c.post("/chat", json={"text": "I've been drinking oolong tea lately."})
+        confirmation = c.post("/chat", json={"text": "forget my gym stuff"}).json()["reply"]
+        assert mem.active() == []
+        c.post("/chat", json={"text": "what should I do this weekend?"})
+        sent = gateway.bodies[-1]
+        for text in ["Ironbark", "6am", "forget my gym stuff", confirmation, "Ironbark at 7, solid.", "brave"]:
+            assert text not in sent
+        assert "I've been drinking oolong tea lately." in sent and "Oolong, good pick." in sent  # unrelated
+        assert "what should I do this weekend?" in sent
+        assert len(c.get("/history").json()) == 10  # all kept locally
+
+        hidden = [r["hidden"] for r in chat_store.recent()]
+        log_id = next(e["id"] for e in mem.log() if e["op"] == "delete")
+        mem.undo(log_id)  # the memory comes back...
+        assert [r["hidden"] for r in chat_store.recent()] == hidden  # ...its turns stay hidden
+
+
+def test_deleting_from_the_page_hides_the_source_turns(make):
+    gateway, mem, chat_store = make(["Ironbark at 7, solid.", "Oolong, good pick.", "Sure."],
+                                    extractor_ops=[[GYM], []])
+    with client() as c:
+        c.post("/chat", json={"text": "I lift at the made-up Ironbark gym at 7am."})
+        c.post("/chat", json={"text": "I've been drinking oolong tea lately."})
+        (gym,) = mem.active()
+        r = c.post(f"/memory/api/memories/{gym.id}/forget", json={"expect": [gym.id]})
+        assert r.status_code == 200
+        c.post("/chat", json={"text": "anything for the weekend?"})
+        sent = gateway.bodies[-1]
+        assert "Ironbark" not in sent and "oolong tea" in sent  # his turn and NOVA's reply to it

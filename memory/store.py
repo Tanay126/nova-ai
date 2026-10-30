@@ -225,6 +225,11 @@ class MemoryStore:
             found += [m.id for m in kids]
         return [i for i in found if not self.get(i).sensitive]
 
+    def source_message_ids(self, mem_ids: list[str]) -> list[int]:
+        """The conversation turns these memories, and every stored version of them, came from."""
+        ids = {self._row(v)["source_message_id"] for m in mem_ids for v in self._versions(m)}
+        return sorted(i for i in ids if i is not None)
+
     def confirm(self, mem_id: str, *, actor: str = "user") -> Memory:
         """He confirmed an inferred memory: it becomes stated, at full confidence. A logged update, so undoable."""
         old = self._require(mem_id, "active")
