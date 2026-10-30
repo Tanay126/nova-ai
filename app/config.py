@@ -2,7 +2,9 @@
 
 Secrets are never hard-coded and never logged.
 """
+import os
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -91,3 +93,12 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def in_container() -> bool:
+    return Path("/.dockerenv").exists() or bool(os.environ.get("container"))
+
+
+def local_ui_enabled() -> bool:
+    """The memory page is on: NOVA_LOCAL_UI=1 and not inside a container. Chat only mentions the page when it is."""
+    return get_settings().nova_local_ui and not in_container()

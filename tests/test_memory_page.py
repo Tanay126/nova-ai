@@ -14,7 +14,7 @@ import uvicorn
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from app import memory_page
+from app import config
 from app.config import Settings, get_settings
 from app.llm import LLMReply, OpenAICompatEmbedder
 from app.main import app, get_llm, get_memory, get_store
@@ -56,7 +56,7 @@ class Gateway:
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setenv("NOVA_LOCAL_UI", "1")
-    monkeypatch.setattr(memory_page, "in_container", lambda: False)
+    monkeypatch.setattr(config, "in_container", lambda: False)
     get_settings.cache_clear()
     gateway = Gateway()
     mem = MemoryStore(":memory:", key=Fernet.generate_key().decode())
@@ -97,7 +97,7 @@ def test_off_by_default(monkeypatch):
 
 def test_off_inside_a_container_even_when_set(env, monkeypatch):
     client = env[0]
-    monkeypatch.setattr(memory_page, "in_container", lambda: True)
+    monkeypatch.setattr(config, "in_container", lambda: True)
     assert client.get("/memory").status_code == 404 and post(client, "/list").status_code == 404
 
 

@@ -12,7 +12,6 @@ Sensitive text never appears in the list or the change log. It is sent only by /
 time, with Cache-Control: no-store. Nothing here logs memory text, and these routes put nothing on spans.
 """
 import ipaddress
-import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -21,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.config import get_settings
+from app.config import local_ui_enabled
 from app.deps import get_memory
 from memory.learn import MemoryKeeper
 from memory.store import PURGE_AFTER_DAYS, Memory, MemoryStore, MemoryStoreError
@@ -40,10 +39,6 @@ PAGE_HEADERS = NO_STORE | {
                                 "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
     "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
 }
-
-
-def in_container() -> bool:
-    return Path("/.dockerenv").exists() or bool(os.environ.get("container"))
 
 
 def _hostname(value: str) -> str:
@@ -69,7 +64,7 @@ def _refusal(request: Request) -> str | None:
 
 
 def local_only(request: Request, response: Response) -> None:
-    if not get_settings().nova_local_ui or in_container():
+    if not local_ui_enabled():
         raise HTTPException(404, "Not Found")
     if why := _refusal(request):
         raise HTTPException(403, why)

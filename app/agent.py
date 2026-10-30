@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from opentelemetry.trace import Status, StatusCode
 
-from app.config import get_settings
+from app.config import get_settings, local_ui_enabled
 from app.context import MAX_TURNS, build_messages, format_memories
 from app.llm import LLM, LLMError
 from app.store import Store
@@ -65,9 +65,11 @@ def forget_note(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
     labels = [" ".join(m.content.rstrip(".").split()[:LABEL_WORDS]) for m in gone if not m.sensitive]
     private = sum(m.sensitive for m in gone)
     what = "; ".join(labels) + (f"; plus {private} private one{'s' * (private > 1)}" if private else "")
+    # Undo is only mentioned when he can reach it: the memory page is off unless NOVA_LOCAL_UI=1.
+    undo = ", and that he can undo it on the memory page for 7 days" if local_ui_enabled() else ""
     return (f"Just now you forgot {len(gone)} memor{'y' if len(gone) == 1 else 'ies'} as he asked ({what}). "
-            "Confirm in one short line that it's gone, naming it in a few words, and that he can undo it on the memory "
-            "page for 7 days; don't list them, no question."), len(gone)
+            f"Confirm in one short line that it's gone, naming it in a few words{undo}; don't list them, "
+            "no question."), len(gone)
 
 
 async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None = None) -> TurnResult:

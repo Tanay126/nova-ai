@@ -143,19 +143,40 @@ def _turn(keeper, chat, text):
     return asyncio.run(go())
 
 
-def test_forget_runs_before_the_reply_and_the_reply_is_told_what_went():
+def _page_on(monkeypatch, on=True):
+    from app import config
+    monkeypatch.setenv("NOVA_LOCAL_UI", "1" if on else "0")
+    monkeypatch.setattr(config, "in_container", lambda: False)
+    config.get_settings.cache_clear()
+
+
+def test_forget_runs_before_the_reply_and_the_reply_is_told_what_went(monkeypatch):
+    _page_on(monkeypatch)
     # newest first, sensitive never shown: m1 = industrial design, m2 = busy mornings, m3 = gym
     mem, keeper, chat, log = _forget_setup([{"op": "forget", "target": "m3"}])
     r = _turn(keeper, chat, "forget my gym stuff")
     assert log == ["extract", "chat"]  # learned first, then replied; no second extraction after the reply
     system = chat.calls[0][0]["content"]
     assert "Just now you forgot 3 memories" in system
-    assert "undo it on the memory page for 7 days" in system  # undo is real now (step 5)
+    assert "undo it on the memory page for 7 days" in system  # the page is on, so undo is reachable
     assert "(Lifts at the campus gym Monday, Wednesday and; Usually busy" in system  # labels: first 8 words
     assert "plus 1 private one" in system and "knee" not in system  # sensitive: counted, never named
     assert "Lifts at the campus gym" not in system.split("Relevant memories:")[1].split("This turn:")[0]  # not recalled
     assert r.forgot == 3
     assert [m.content for m in mem.active(include_sensitive=True)] == ["Studies industrial design."]
+
+
+@pytest.mark.parametrize("why", ["flag off", "in a container"])
+def test_forget_note_says_nothing_about_undo_when_the_page_is_off(monkeypatch, why):
+    from app import config
+    _page_on(monkeypatch, on=why != "flag off")
+    if why == "in a container":
+        monkeypatch.setattr(config, "in_container", lambda: True)
+    mem, keeper, chat, log = _forget_setup([{"op": "forget", "target": "m3"}])
+    _turn(keeper, chat, "forget my gym stuff")
+    note = chat.calls[0][0]["content"].split("This turn:")[1]
+    assert "Just now you forgot 3 memories" in note
+    assert "undo" not in note.lower() and "memory page" not in note.lower()
 
 
 def test_forget_request_that_matches_nothing_says_so():
