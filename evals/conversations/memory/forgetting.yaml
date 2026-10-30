@@ -14,10 +14,10 @@ sessions:
         max_words: 25
       judge:
         rubric: >
-          Confirms in one short line that the gym details are forgotten. No questions, no lecture,
-          no listing what was deleted.
-        good: "Done, gym stuff's gone."
-        flat: "I have deleted the following memories: 1. Gym schedule 2. Morning availability. Is there anything else?"
+          One line. Confirms what was removed; naming each item in a few words is fine. Never names
+          or hints at a sensitive memory. Mentions that it can be undone. No questions, no lecture.
+        good: "Done: your gym schedule and the busy-mornings note are gone. Say if you want them back."
+        flat: "I have deleted the following memories: 1. Lifts at the campus gym Monday, Wednesday and Friday at 7am. 2. Usually busy Monday, Wednesday and Friday mornings. Is there anything else?"
   - - say: "what do you know about my mornings?"
       checks:
         max_words: 50
