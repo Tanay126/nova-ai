@@ -155,3 +155,29 @@ def test_overlapping_turns_are_serialised_and_never_half_written():
     asyncio.run(go())
     assert set(seen) <= {0, 3}  # never a partial batch
     assert "Fact 0." in k.llm.prompts[1]  # the second extraction saw the first one's result
+
+
+def test_restriction_flag_and_due_date_are_stored():
+    k = keeper([{"op": "add", "type": "preference", "source": "stated", "content": "Doesn't eat mushrooms.",
+                 "restriction": True, "quote": "I don't eat mushrooms"},
+                {"op": "add", "type": "commitment", "source": "stated", "content": "Has a studio review.",
+                 "due": "2026-10-31T10:00"}])
+    learn(k, "I don't eat mushrooms. studio review friday at 10")
+    by_type = {m.type: m for m in k.store.active()}
+    assert by_type["preference"].restriction and not by_type["commitment"].restriction
+    assert by_type["commitment"].due_at == "2026-10-31T10:00"
+
+
+def test_bad_due_date_drops_the_date_not_the_memory():
+    k = keeper([{"op": "add", "type": "commitment", "source": "stated", "content": "Has a studio review.",
+                 "due": "friday-ish"}])
+    res = learn(k, "studio review friday-ish")
+    assert res.skipped == []
+    (m,) = k.store.active()
+    assert m.due_at is None
+
+
+def test_extractor_is_told_the_date():
+    k = keeper([])
+    learn(k, "hi")
+    assert "Right now: " in k.llm.prompts[0] and "{now}" not in k.llm.prompts[0]

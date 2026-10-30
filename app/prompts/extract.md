@@ -4,6 +4,8 @@ what, if anything, should change in memory. Most exchanges change nothing.
 Existing memories (ref: [type, source] content):
 {memories}
 
+Right now: {now}
+
 Latest exchange:
 Tanay: {user}
 NOVA: {reply}
@@ -23,6 +25,9 @@ Rules:
 - A new fact that contradicts an existing memory: "update" that memory. Never keep both.
 - He asks you to forget something: "forget" every memory it covers. Memories derived only from those
   are removed automatically.
+- Commitments (things he will do, or has to do, at some point): if he gave a day or time, set "due" to
+  that date as YYYY-MM-DD, or YYYY-MM-DDTHH:MM with a time, working it out from "Right now". No day
+  given: leave "due" empty. Never guess one.
 - "delete" only a memory that is now plainly false and has no replacement.
 - "sensitive": true for health, money, legal trouble, relationship trouble, religion, sexuality, or
   anything about another person's private life. Set "asked_to_remember": true only if he explicitly
@@ -35,9 +40,9 @@ Answer only with JSON, no prose:
 {"ops": [
   {"op": "add", "type": "profile|preference|person|commitment|episode|observation", "content": "...",
    "source": "stated|inferred", "confidence": 1.0, "entities": ["..."], "sensitive": false,
-   "asked_to_remember": false, "restriction": false, "quote": "", "derived_from": []},
+   "asked_to_remember": false, "restriction": false, "quote": "", "due": "", "derived_from": []},
   {"op": "update", "target": "m2", "content": "...", "source": "stated", "entities": ["..."],
-   "restriction": false, "quote": ""},
+   "restriction": false, "quote": "", "due": ""},
   {"op": "forget", "target": "m4"},
   {"op": "delete", "target": "m5"}
 ]}

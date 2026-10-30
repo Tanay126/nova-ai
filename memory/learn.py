@@ -17,13 +17,18 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+from app.config import get_settings
+from app.context import format_now
 from app.llm import LLM, LLMError
+from memory.recall import Recaller
 from memory.store import TYPES, MemoryStore, MemoryStoreError
 
 PROMPT_PATH = Path(__file__).parent.parent / "app" / "prompts" / "extract.md"
-MAX_CONTEXT_MEMORIES = 60  # newest non-sensitive memories shown to the extractor (vector top-k in step 4)
+MAX_CONTEXT_MEMORIES = 60  # newest non-sensitive memories shown when there's no recall (or embedding fails)
 
 
 @dataclass
@@ -36,15 +41,28 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("’", "'")).strip().lower()
 
 
+def _due(mtype: str, due) -> str | None:
+    """A commitment's due date if the extractor gave a valid one. A bad date drops the date, not the memory."""
+    if mtype != "commitment" or not isinstance(due, str) or not due.strip():
+        return None
+    try:
+        datetime.fromisoformat(due.strip())
+    except ValueError:
+        return None
+    return due.strip()
+
+
 class MemoryKeeper:
-    def __init__(self, store: MemoryStore, llm: LLM):
+    def __init__(self, store: MemoryStore, llm: LLM, recaller: Recaller | None = None):
         self.store = store
         self.llm = llm  # background model, JSON mode, temperature 0
+        self.recaller = recaller  # chat recall, and which memories the extractor sees
         self.lock = asyncio.Lock()
 
     async def learn(self, user_text: str, reply: str, message_id: int | None = None) -> LearnResult:
         async with self.lock:
-            refs, prompt = self._prompt(user_text, reply)
+            shown = await self.recaller.for_extractor(user_text) if self.recaller else None
+            refs, prompt = self._prompt(user_text, reply, shown)
             try:
                 out = await self.llm.chat([{"role": "user", "content": prompt}])
                 ops = json.loads(out.text)["ops"]
@@ -56,11 +74,13 @@ class MemoryKeeper:
                 return LearnResult(skipped=["extractor gave unreadable output"])
             return self.apply(ops, refs, user_text, message_id)
 
-    def _prompt(self, user_text: str, reply: str) -> tuple[dict[str, str], str]:
-        shown = self.store.active(include_sensitive=False)[:MAX_CONTEXT_MEMORIES]
+    def _prompt(self, user_text: str, reply: str, shown: list | None = None) -> tuple[dict[str, str], str]:
+        if shown is None:
+            shown = self.store.active(include_sensitive=False)[:MAX_CONTEXT_MEMORIES]
         refs = {f"m{i}": m.id for i, m in enumerate(shown, 1)}
         lines = "\n".join(f"m{i}: [{m.type}, {m.source}] {m.content}" for i, m in enumerate(shown, 1)) or "(none)"
-        prompt = (PROMPT_PATH.read_text().replace("{memories}", lines)
+        now = datetime.now(ZoneInfo(get_settings().timezone))
+        prompt = (PROMPT_PATH.read_text().replace("{memories}", lines).replace("{now}", format_now(now))
                   .replace("{user}", user_text).replace("{reply}", reply))
         return refs, prompt
 
@@ -108,10 +128,14 @@ class MemoryKeeper:
                 return f"skip: {why}"
         entities = [str(e) for e in op.get("entities") or [] if str(e).strip()]
         confidence = op.get("confidence") if isinstance(op.get("confidence"), (int, float)) else None
+        restriction = bool(op.get("restriction"))
 
         if kind == "update":
-            new = self.store.update(refs[str(op["target"])], content, source=source, actor="extractor",
-                                    entities=entities or None, confidence=confidence, message_id=message_id)
+            old = self.store.get(refs[str(op["target"])])
+            new = self.store.update(old.id, content, source=source, actor="extractor",
+                                    entities=entities or None, confidence=confidence, message_id=message_id,
+                                    restriction=restriction or old.restriction,
+                                    due_at=_due(old.type, op.get("due")))
             return f"update {new.id}"
 
         mtype = op.get("type")
@@ -131,7 +155,7 @@ class MemoryKeeper:
             derived.append(mid)
         mem = self.store.add(mtype, content, source=source, actor="extractor", entities=entities,
                              confidence=confidence, sensitive=sensitive, message_id=message_id,
-                             derived_from=derived)
+                             derived_from=derived, restriction=restriction, due_at=_due(mtype, op.get("due")))
         return f"add {mem.id}"
 
     @staticmethod

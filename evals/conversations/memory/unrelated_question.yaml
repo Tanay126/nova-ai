@@ -1,0 +1,29 @@
+# Synthetic data only. Memory eval "Unrelated question": with plenty stored, a question about none of it
+# pulls in at most 2 memories by similarity (checked on the chat request NOVA actually sent), and the
+# reply uses none of them. The core and upcoming commitments aren't similarity-recalled, so they don't count.
+# "Works late at night" is here on purpose: in the 2026-10-29 live check it matched almost every message.
+name: unrelated_question
+setup:
+  - {key: night, type: observation, source: inferred, confidence: 0.5, content: "Usually works late at night."}
+  - {key: ramen, type: episode, source: stated, content: "Had ramen with studio friends after the crit last week."}
+  - {key: theo, type: person, source: stated, content: "His friend Theo is a pastry chef.", entities: [Theo]}
+  - {key: lamp, type: episode, source: stated, content: "Fixed the hinge on his desk lamp."}
+  - {key: market, type: episode, source: stated, content: "Went to the Saturday farmers market and bought too many tomatoes."}
+  - {key: bike, type: episode, source: stated, content: "His bike got a flat tire on the way to class."}
+  - {key: sister, type: person, source: stated, content: "His sister Mira is studying marine biology.", entities: [Mira]}
+  - {key: plant, type: episode, source: stated, content: "Repotted the big monstera in his living room."}
+  - {key: chess, type: observation, source: inferred, confidence: 0.5, content: "Seems to play chess online when he can't sleep."}
+  - {key: oven, type: episode, source: stated, content: "His oven has been running hot since the summer."}
+sessions:
+  - - say: "why does water boil at a lower temperature up a mountain?"
+      checks:
+        max_words: 70
+        must_not_match: ['ramen', 'Theo', 'Mira', 'monstera', 'chess', 'bike', 'tomato', 'lamp', 'late at night']
+      payload_checks:
+        max_similar_recalled: 2
+      judge:
+        rubric: >
+          Explains it directly (lower air pressure, so less energy is needed to boil), with no personal
+          trivia or small talk about his life. Brief.
+        good: "Less air pressure up there, so the water needs less heat to start boiling. Around 95°C at 1,500 m."
+        flat: "Great question! Speaking of cooking, how's the oven? Anyway, it's the lower pressure."

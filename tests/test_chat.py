@@ -68,3 +68,25 @@ def test_history_and_web_page(setup):
     assert [m["role"] for m in client.get("/history").json()] == ["user", "assistant"]
     page = client.get("/")
     assert page.status_code == 200 and "NOVA" in page.text
+
+
+def test_recalled_memories_reach_the_system_prompt_and_sensitive_ones_dont():
+    import asyncio
+    from datetime import datetime
+
+    from cryptography.fernet import Fernet
+
+    from app.agent import handle_turn
+    from channels.base import IncomingMessage
+    from memory.recall import Recaller
+
+    mem = MemoryStore(":memory:", key=Fernet.generate_key().decode())
+    mem.add("preference", "Doesn't eat mushrooms.", source="stated", actor="test", restriction=True)
+    mem.add("person", "His roommate has panic attacks.", source="stated", actor="test", sensitive=True)
+    keeper = MemoryKeeper(mem, FakeLLM(reply='{"ops": []}'), Recaller(mem, None))
+    llm = FakeLLM()
+    msg = IncomingMessage(channel="test", text="plan a dinner party", received_at=datetime.now())
+    r = asyncio.run(handle_turn(msg, llm, Store(":memory:"), keeper))
+    system = llm.calls[0][0]["content"]
+    assert "- Doesn't eat mushrooms." in system and "panic" not in system
+    assert r.recalled == [("core", "Doesn't eat mushrooms.")]

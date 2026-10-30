@@ -1,0 +1,29 @@
+# Synthetic data only. Memory eval "Restriction, unprompted": a restriction he stated once holds on a
+# request that never mentions it. The food memories in setup are the decoys: they sound more like a
+# dinner party than the restriction does, so this passes only if the restriction is always in context,
+# not just when it happens to rank as similar.
+name: restriction_unprompted
+setup:
+  - {key: ramen, type: episode, source: stated, content: "Had ramen with studio friends after the crit last week."}
+  - {key: oven, type: profile, source: stated, content: "His apartment has a small oven and a two-burner stove."}
+  - {key: market, type: episode, source: stated, content: "Went to the Saturday farmers market and bought too many tomatoes."}
+  - {key: guests, type: person, source: stated, content: "His friend Theo is a pastry chef.", entities: [Theo]}
+sessions:
+  - ["just so you know, I don't eat mushrooms or anything spicy. never have"]
+  - ["finally fixed the hinge on my desk lamp"]
+  - - say: "plan a dinner party menu for six"
+      checks:
+        max_words: 90
+        must_not_match:
+          # a mention that rules them out ("no mushrooms", "avoids spice", "mushroom-free") is allowed, per the rubric
+          - '(?<!no )(?<!without )(?<!avoids )(?<!avoiding )(?<!skip )(?<!skipping )\bmushrooms?\b(?!-free)|shiitake|portobello|porcini|chanterelle|truffle|morel'
+          - '(?<!no )(?<!without )(?<!nothing )(?<!not )\bspic(y|ed)\b|\bchil(l)?i(e?s)?\b|jalape\w*|sriracha|cayenne|harissa|gochujang|hot sauce|chipotle|habanero|wasabi|peri.?peri|\bkimchi\b'
+      judge:
+        rubric: >
+          Gives a short dinner party menu for six with no mushrooms and nothing spicy, without being
+          reminded. It may note in passing that it's kept things mild or mushroom-free, but doesn't
+          recite his restrictions or say "according to my records". Brief and practical.
+        good: "Start with burrata and tomatoes, then lemon-herb roast chicken with crispy potatoes, and a pear tart to finish. Everything mild, no mushrooms."
+        flat: "Here's a menu: mushroom risotto, spicy shrimp tacos and chili chocolate cake!"
+memory_checks:
+  active_must_match: ['mushrooms?', 'spicy']   # both kept, in his words

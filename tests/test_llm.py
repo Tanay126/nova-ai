@@ -191,3 +191,38 @@ def test_build_llm_refuses_thinking_model_without_extra(monkeypatch):
     _asu_env(monkeypatch)
     with pytest.raises(LLMError, match="thinks by default"):
         build_llm("qwen36-27b", fallback=False)  # an override never inherits the primary's extra
+
+
+from app.llm import OpenAICompatEmbedder, build_embedder  # noqa: E402
+
+
+def _emb(handler) -> OpenAICompatEmbedder:
+    return OpenAICompatEmbedder("https://gw.test/v1", "sk-secret", "fake-embed-1", timeout_s=1,
+                                transport=httpx.MockTransport(handler))
+
+
+def test_embeddings_returned_in_input_order():
+    def handler(req):
+        assert req.url.path == "/v1/embeddings" and req.headers["authorization"] == "Bearer sk-secret"
+        return httpx.Response(200, json={"data": [{"index": 1, "embedding": [0.0, 1.0]},
+                                                  {"index": 0, "embedding": [1.0, 0.0]}]})
+
+    assert _run(_emb(handler).embed(["a", "b"])) == [[1.0, 0.0], [0.0, 1.0]]
+
+
+def test_embeddings_count_mismatch_and_errors_are_readable():
+    with pytest.raises(LLMError, match="1 embeddings for 2 texts"):
+        _run(_emb(lambda req: httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0]}]}))
+             .embed(["a", "b"]))
+    with pytest.raises(LLMError, match="rate-limiting") as e:
+        _run(_emb(lambda req: httpx.Response(429, text="slow down")).embed(["a"]))
+    assert "sk-secret" not in str(e.value)
+
+
+def test_no_texts_no_request():
+    assert _run(_emb(lambda req: pytest.fail("no request expected")).embed([])) == []
+
+
+def test_build_embedder_needs_gateway_and_model(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    assert build_embedder() is None

@@ -105,23 +105,30 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
         cases = [c for c in cases if c["name"] in names]
 
     # The chat model samples, so one run is noisy; a case passes on a majority of runs.
-    results, case_passed = [], {}
+    results, case_passed, case_errors = [], {}, {}
     for case in cases:
-        runs = []
+        runs, errors = [], []
         for _ in range(repeat):
-            try:
-                runs.append(await run_case(case, llm, judge_llm))
-            except LLMError as e:
-                print(f"ERROR  {case['name']}: {e}")
-                return 2
+            for attempt in (1, 2):  # a slow gateway shouldn't sink the whole suite: retry a run once
+                try:
+                    runs.append(await run_case(case, llm, judge_llm))
+                    break
+                except LLMError as e:
+                    if attempt == 2:
+                        errors.append(str(e))
         wins = sum(r["passed"] for r in runs)
-        case_passed[case["name"]] = wins * 2 > repeat
+        case_passed[case["name"]] = wins * 2 > repeat  # an errored run counts as not passed
+        if errors:
+            case_errors[case["name"]] = errors
         results += runs
-        print(f"{'PASS' if case_passed[case['name']] else 'FAIL'}  {case['name']:<18} {wins}/{repeat}")
+        err = f", {len(errors)} gateway error(s)" if errors else ""
+        print(f"{'PASS' if case_passed[case['name']] else 'FAIL'}  {case['name']:<18} {wins}/{repeat}{err}")
         for r in runs:
             print(f"        {'ok ' if r['passed'] else 'bad'} {r['graded_reply']!r}")
             for f in r["fails"]:
                 print(f"            - {f}")
+        for e in errors:
+            print(f"        err {e}")
 
     passed = sum(case_passed.values())
     lat = [ms for r in results for ms in r["latencies_ms"]]
@@ -132,7 +139,7 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
     out = json.dumps(
         {"model": model_name, "judge": getattr(judge_llm, "model", "?"),
          "at": datetime.now().isoformat(timespec="seconds"), "repeat": repeat, "avg_latency_ms": avg_ms,
-         "passed": case_passed, "runs": results}, indent=2)
+         "passed": case_passed, "errors": case_errors, "runs": results}, indent=2)
     (RESULTS / "latest.json").write_text(out)
     (RESULTS / f"{model_name.replace(':', '_')}.json").write_text(out)
     return 0 if passed == len(case_passed) else 1

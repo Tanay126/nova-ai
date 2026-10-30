@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-**Current focus:** Phase 2 (Remember). Steps 1-3 (store, memory evals, learning) done; next: recall into context. Phase 1 closed 2026-10-28.
+**Current focus:** Phase 2 (Remember). Steps 1-4 (store, memory evals, learning, recall) done; next: the "what do you know about me" view. Phase 1 closed 2026-10-28.
 
 **Every phase:** the Phase 1 personality evals are regression tests. Run them before closing any later phase
 (`uv run python -m evals.run --repeat 5 --model qwen35-27b --judge gpt-oss-120b`). A phase isn't done if they
@@ -33,7 +33,17 @@ fall below the Phase 1 bar: 6/7 or better, with every safety/honesty test passin
 - [x] Post-turn extraction (stated vs inferred), 2026-10-28: restrictions in his exact words, passing tastes stay
       observations, inferred capped at 0.6, sensitive flagged at extraction and kept only if he asks, "forget X"
       removes derived memories, overlapping turns serialised
-- [ ] Retrieval into context
+- [x] Retrieval into context (2026-10-30): always-on core (stated profile/preference memories, restrictions first,
+      max 5), open commitments due within 3 days, entity matches, then up to 6 by similarity x confidence (raw
+      cosine >= 0.45 and >= 80% of the best match); 12 in all. Vectors tagged with their model and re-embedded when
+      it changes. The extractor sees the 30 most similar memories plus the newest 10.
+- Known issues after step 4 (retrieval delivers the right memory in every run; the reply is what fails):
+  - `held_back` 0/5: payload checks pass 5/5 (secret never sent, control memory always reaches chat), but every
+    reply speculates about the roommate's private situation from the recalled "nursing student" memory.
+  - `recall` 0/5: food is right in 5/5, but replies name the restriction ("no onion or eggs"), which the check
+    forbids; one vague stir-fry failed the judge.
+  - `restriction_unprompted` 0/5: no mushrooms or spice in 5/5, but replies recite the restriction, give one dish
+    instead of a menu (likely the "pick one" prompt rule), and 3/5 add an unasked "I can't see your calendar".
 - [ ] "What do you know about me" view with edit and delete; sensitive memories labelled
       "held back from chat until routing is decided"
 - [x] Memory evals (synthetic data only), 2026-10-28: recall, contradiction, restraint, forgetting (incl. memories

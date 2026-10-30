@@ -11,6 +11,8 @@ Rules this enforces (see the nova-builder memory reference and DECISIONS.md):
   are left out of listings unless the caller asks for them. Until routing is
   decided they are held back from chat, so recall must never ask for them.
   Their entities are stored as keyed hashes so they can still be found by name.
+- Sensitive memories are never embedded. Each vector is stored with the ID of the model that made it,
+  and searches only compare vectors from the same model (sqlite-vec, brute force: fine at this size).
 """
 import hashlib
 import hmac
@@ -21,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import sqlite_vec
 from cryptography.fernet import Fernet, InvalidToken
 
 TYPES = {"profile", "preference", "person", "commitment", "episode", "observation"}
@@ -43,10 +46,19 @@ CREATE TABLE IF NOT EXISTS memories (
     supersedes        TEXT REFERENCES memories(id),
     derived_from      TEXT NOT NULL DEFAULT '[]',  -- JSON list of memory ids this was concluded from
     source_message_id INTEGER,                 -- the conversation turn it came from
+    restriction       INTEGER NOT NULL DEFAULT 0,  -- diet, allergy, can't/won't: kept in his words
+    due_at            TEXT,                    -- commitments only: local 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM'
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS memories_status ON memories(status);
+
+CREATE TABLE IF NOT EXISTS memory_embeddings (
+    memory_id  TEXT PRIMARY KEY REFERENCES memories(id),
+    model      TEXT NOT NULL,                  -- embedding model ID; only same-model vectors are compared
+    vector     BLOB NOT NULL,                  -- float32, sqlite-vec format
+    created_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS memory_log (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,6 +72,8 @@ CREATE TABLE IF NOT EXISTS memory_log (
     undone     INTEGER NOT NULL DEFAULT 0
 );
 """
+# Columns added after the first release; created on older databases at startup.
+LATER_COLUMNS = {"restriction": "INTEGER NOT NULL DEFAULT 0", "due_at": "TEXT"}
 
 
 class MemoryStoreError(RuntimeError):
@@ -79,6 +93,8 @@ class Memory:
     supersedes: str | None = None
     derived_from: list[str] = field(default_factory=list)
     source_message_id: int | None = None
+    restriction: bool = False
+    due_at: str | None = None
     created_at: str = ""
     updated_at: str = ""
 
@@ -92,6 +108,18 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _check_due(type: str, due_at: str | None) -> str | None:
+    if due_at is None:
+        return None
+    if type != "commitment":
+        raise MemoryStoreError("Only commitments have a due date.")
+    try:
+        datetime.fromisoformat(due_at)
+    except ValueError:
+        raise MemoryStoreError(f"Due date {due_at!r} isn't YYYY-MM-DD or YYYY-MM-DDTHH:MM.") from None
+    return due_at[:16]
+
+
 class MemoryStore:
     def __init__(self, path: str | Path, key: str = ""):
         if str(path) != ":memory:":
@@ -99,7 +127,18 @@ class MemoryStore:
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            self.conn.enable_load_extension(True)
+            sqlite_vec.load(self.conn)
+            self.conn.enable_load_extension(False)
+        except AttributeError as e:
+            raise MemoryStoreError("This Python's sqlite3 can't load extensions, so sqlite-vec won't load. "
+                                   "Use uv's managed Python (pyproject.toml sets this).") from e
         self.conn.executescript(SCHEMA)
+        have = {r["name"] for r in self.conn.execute("PRAGMA table_info(memories)")}
+        for col, ddl in LATER_COLUMNS.items():
+            if col not in have:
+                self.conn.execute(f"ALTER TABLE memories ADD COLUMN {col} {ddl}")
         self._fernet = Fernet(key.encode()) if key else None
         self._hash_key = hashlib.sha256(b"nova-entity:" + key.encode()).digest()  # used only with a key
 
@@ -107,22 +146,28 @@ class MemoryStore:
 
     def add(self, type: str, content: str, *, source: str, actor: str, entities: list[str] | None = None,
             confidence: float | None = None, sensitive: bool = False, message_id: int | None = None,
-            derived_from: list[str] | None = None) -> Memory:
+            derived_from: list[str] | None = None, restriction: bool = False,
+            due_at: str | None = None) -> Memory:
         for parent in derived_from or []:
             self.get(parent)  # must exist
         mem_id = self._insert(type, content, source, entities or [], confidence, sensitive, None, message_id,
-                              derived_from=derived_from or [])
+                              derived_from=derived_from or [], restriction=restriction, due_at=due_at)
         self._log("add", mem_id, actor, message_id)
         return self.get(mem_id)
 
     def update(self, old_id: str, content: str, *, source: str, actor: str, entities: list[str] | None = None,
-               confidence: float | None = None, message_id: int | None = None) -> Memory:
-        """Replace an active memory with a new one that supersedes it. The old one keeps its history."""
+               confidence: float | None = None, message_id: int | None = None, restriction: bool | None = None,
+               due_at: str | None = None) -> Memory:
+        """Replace an active memory with a new one that supersedes it. The old one keeps its history.
+
+        `restriction` and `due_at` carry over from the old memory unless given.
+        """
         old = self._require(old_id, "active")
         with self.conn:
             new_id = self._insert(old.type, content, source, old.entities if entities is None else entities,
                                   confidence, old.sensitive, old_id, message_id, derived_from=old.derived_from,
-                                  commit=False)
+                                  restriction=old.restriction if restriction is None else restriction,
+                                  due_at=old.due_at if due_at is None else due_at, commit=False)
             # memories derived from the old version now hang off the new one
             for child in self._children(old_id):
                 ids = [new_id if d == old_id else d for d in child.derived_from]
@@ -189,6 +234,7 @@ class MemoryStore:
             for r in rows:
                 self.conn.execute("UPDATE memories SET content = '', entities = '[]', entity_keys = '[]' "
                                   "WHERE id = ?", (r["id"],))
+                self.conn.execute("DELETE FROM memory_embeddings WHERE memory_id = ?", (r["id"],))
                 self._log("purge", r["id"], "system", None, commit=False)
         return len(rows)
 
@@ -219,6 +265,44 @@ class MemoryStore:
                 out.append(m)
         return out
 
+    def upcoming(self, until: str) -> list[Memory]:
+        """Active, non-sensitive commitments due on or before `until` (local ISO), overdue ones included."""
+        rows = self.conn.execute(
+            "SELECT * FROM memories WHERE status = 'active' AND sensitive = 0 AND type = 'commitment' "
+            "AND due_at IS NOT NULL AND due_at <= ? ORDER BY due_at", (until,))
+        return [self._to_memory(r) for r in rows]
+
+    # --- vectors (never for sensitive memories) -----------------------------
+
+    def needs_embedding(self, model: str) -> list[Memory]:
+        """Active non-sensitive memories with no vector from `model`: new ones, or ones from an older model."""
+        rows = self.conn.execute(
+            "SELECT m.* FROM memories m LEFT JOIN memory_embeddings e ON e.memory_id = m.id "
+            "WHERE m.status = 'active' AND m.sensitive = 0 AND (e.model IS NULL OR e.model != ?) "
+            "ORDER BY m.created_at, m.rowid", (model,))
+        return [self._to_memory(r) for r in rows]
+
+    def set_embeddings(self, model: str, vectors: list[tuple[str, list[float]]]) -> None:
+        with self.conn:
+            for mem_id, vec in vectors:
+                if self.get(mem_id).sensitive:
+                    raise MemoryStoreError(f"Memory {mem_id} is sensitive; sensitive memories are never embedded.")
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO memory_embeddings (memory_id, model, vector, created_at) "
+                    "VALUES (?, ?, ?, ?)", (mem_id, model, sqlite_vec.serialize_float32(vec), _now()))
+
+    def nearest(self, vector: list[float], model: str, k: int) -> list[tuple[Memory, float]]:
+        """Up to k active non-sensitive memories most similar to `vector`, as (memory, cosine similarity)."""
+        try:
+            rows = self.conn.execute(
+                "SELECT m.*, vec_distance_cosine(e.vector, ?) AS dist FROM memory_embeddings e "
+                "JOIN memories m ON m.id = e.memory_id "
+                "WHERE e.model = ? AND m.status = 'active' AND m.sensitive = 0 ORDER BY dist LIMIT ?",
+                (sqlite_vec.serialize_float32(vector), model, k)).fetchall()
+        except sqlite3.OperationalError as e:  # e.g. a vector of the wrong length
+            raise MemoryStoreError(f"Vector search failed: {e}") from e
+        return [(self._to_memory(r), 1.0 - r["dist"]) for r in rows]
+
     def log(self, limit: int = 50) -> list[dict]:
         rows = self.conn.execute("SELECT * FROM memory_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]
@@ -229,7 +313,7 @@ class MemoryStore:
     # --- internals --------------------------------------------------------
 
     def _insert(self, type, content, source, entities, confidence, sensitive, supersedes, message_id,
-                derived_from=(), commit=True) -> str:
+                derived_from=(), restriction=False, due_at=None, commit=True) -> str:
         if type not in TYPES:
             raise MemoryStoreError(f"Unknown memory type '{type}'. Use one of {sorted(TYPES)}.")
         if source not in SOURCES:
@@ -237,6 +321,7 @@ class MemoryStore:
         content = content.strip()
         if not content:
             raise MemoryStoreError("A memory needs content.")
+        due_at = _check_due(type, due_at)
         if confidence is None:
             confidence = INFERRED_MAX_CONFIDENCE if source == "inferred" else 1.0
         if source == "inferred":
@@ -254,10 +339,10 @@ class MemoryStore:
         now = _now()
         self.conn.execute(
             "INSERT INTO memories (id, type, content, entities, entity_keys, source, confidence, sensitive, "
-            "supersedes, derived_from, source_message_id, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "supersedes, derived_from, source_message_id, restriction, due_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (mem_id, type, stored_content, stored_ents, json.dumps(keys), source, confidence, int(sensitive),
-             supersedes, json.dumps(list(derived_from)), message_id, now, now))
+             supersedes, json.dumps(list(derived_from)), message_id, int(bool(restriction)), due_at, now, now))
         if commit:
             self.conn.commit()
         return mem_id
@@ -303,5 +388,6 @@ class MemoryStore:
                       confidence=row["confidence"], sensitive=bool(row["sensitive"]), status=row["status"],
                       entities=json.loads(ents), supersedes=row["supersedes"],
                       derived_from=json.loads(row["derived_from"]),
-                      source_message_id=row["source_message_id"], created_at=row["created_at"],
+                      source_message_id=row["source_message_id"], restriction=bool(row["restriction"]),
+                      due_at=row["due_at"], created_at=row["created_at"],
                       updated_at=row["updated_at"])

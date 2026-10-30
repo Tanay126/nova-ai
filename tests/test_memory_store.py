@@ -169,3 +169,46 @@ def test_update_keeps_derived_links_on_the_new_version(mem):
 def test_derived_from_must_exist(mem):
     with pytest.raises(MemoryStoreError, match="No memory"):
         mem.add("observation", "x", source="inferred", actor="extractor", derived_from=["nope"])
+
+
+def test_restriction_and_due_date_stored_and_carried_over_on_update(mem):
+    r = mem.add("preference", "Doesn't eat mushrooms.", source="stated", actor="extractor", restriction=True)
+    r2 = mem.update(r.id, "Doesn't eat mushrooms or olives.", source="stated", actor="extractor")
+    assert r2.restriction
+    c = mem.add("commitment", "Studio review.", source="stated", actor="extractor", due_at="2026-10-31T10:00:00")
+    assert c.due_at == "2026-10-31T10:00"
+    assert mem.update(c.id, "Studio review, room 4.", source="stated", actor="extractor").due_at == c.due_at
+
+
+def test_bad_due_dates_rejected(mem):
+    with pytest.raises(MemoryStoreError, match="isn't YYYY-MM-DD"):
+        mem.add("commitment", "Studio review.", source="stated", actor="extractor", due_at="next friday")
+    with pytest.raises(MemoryStoreError, match="Only commitments"):
+        mem.add("episode", "Had a review.", source="stated", actor="extractor", due_at="2026-10-31")
+
+
+def test_older_database_gets_new_columns(tmp_path):
+    db = tmp_path / "old.db"
+    conn = sqlite3.connect(db)  # the schema before restriction/due_at existed
+    conn.executescript("""CREATE TABLE memories (id TEXT PRIMARY KEY, type TEXT NOT NULL, content TEXT NOT NULL,
+        entities TEXT NOT NULL DEFAULT '[]', entity_keys TEXT NOT NULL DEFAULT '[]', source TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0, sensitive INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active', supersedes TEXT, derived_from TEXT NOT NULL DEFAULT '[]',
+        source_message_id INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        INSERT INTO memories (id, type, content, source, created_at, updated_at)
+        VALUES ('a1', 'profile', 'Lives in Lakeview.', 'stated', '2026-10-28', '2026-10-28');""")
+    conn.commit()
+    conn.close()
+    m = MemoryStore(db, key=KEY)
+    assert m.get("a1").restriction is False and m.get("a1").due_at is None
+    assert m.add("commitment", "Call Ava.", source="stated", actor="test", due_at="2026-10-30").due_at
+
+
+def test_purge_also_wipes_the_vector(mem):
+    m = mem.add("episode", "Had a rough interview at Acme Corp.", source="stated", actor="extractor")
+    mem.set_embeddings("fake-embed-1", [(m.id, [1.0, 0.0])])
+    mem.delete(m.id, actor="forget")
+    old = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat(timespec="seconds")
+    mem.conn.execute("UPDATE memories SET updated_at = ? WHERE id = ?", (old, m.id))
+    mem.purge()
+    assert mem.conn.execute("SELECT COUNT(*) FROM memory_embeddings").fetchone()[0] == 0

@@ -39,6 +39,12 @@ class LLM(Protocol):
     async def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMReply: ...
 
 
+class Embedder(Protocol):
+    model: str  # stored with every vector, so vectors from different models are never compared
+
+    async def embed(self, texts: list[str]) -> list[list[float]]: ...
+
+
 class OllamaLLM:
     provider = "ollama"
 
@@ -110,25 +116,7 @@ class OpenAICompatLLM:
             payload["tools"] = tools
         if self.format == "json":
             payload["response_format"] = {"type": "json_object"}
-        headers = {"Authorization": f"Bearer {self._api_key}"}
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout_s, transport=self._transport) as client:
-                r = await client.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
-        except httpx.ConnectError as e:
-            raise LLMError(f"Can't reach the {self.provider} gateway at {self.base_url}.") from e
-        except httpx.TimeoutException as e:
-            raise LLMError(f"The {self.provider} gateway took longer than {self.timeout_s:.0f}s to answer.") from e
-
-        if r.status_code in (401, 403):
-            raise LLMError(f"The {self.provider} gateway rejected the API key (HTTP {r.status_code}).")
-        if r.status_code == 404:
-            raise LLMError(f"Model '{self.model}' isn't on the {self.provider} gateway. Check GET /models.")
-        if r.status_code == 429:
-            raise LLMError(f"The {self.provider} gateway is rate-limiting us. Try again shortly.")
-        if r.status_code != 200:
-            raise LLMError(f"The {self.provider} gateway returned HTTP {r.status_code}: {r.text[:200]}")
-
-        data = r.json()
+        data = await _gateway_post(self, "/chat/completions", payload)
         msg = (data.get("choices") or [{}])[0].get("message") or {}
         calls = []
         for i, c in enumerate(msg.get("tool_calls") or []):
@@ -149,6 +137,51 @@ class OpenAICompatLLM:
             provider=self.provider,
             model=self.model,
         )
+
+
+class OpenAICompatEmbedder:
+    """Any /v1/embeddings API. Recall never passes it sensitive memories (see memory/recall.py)."""
+
+    def __init__(self, base_url: str, api_key: str, model: str, timeout_s: float = 60.0,
+                 transport: httpx.AsyncBaseTransport | None = None, provider: str = "asu"):
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.timeout_s = timeout_s
+        self.provider = provider
+        self._api_key = api_key  # never logged or put in error messages
+        self._transport = transport
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        data = await _gateway_post(self, "/embeddings", {"model": self.model, "input": texts})
+        rows = sorted(data.get("data") or [], key=lambda d: d.get("index", 0))
+        if len(rows) != len(texts):
+            raise LLMError(f"The {self.provider} gateway returned {len(rows)} embeddings for {len(texts)} texts.")
+        return [row["embedding"] for row in rows]
+
+
+async def _gateway_post(client_of: OpenAICompatLLM | OpenAICompatEmbedder, path: str, payload: dict) -> dict:
+    """POST to an OpenAI-compatible gateway and turn every failure into a readable LLMError."""
+    c = client_of
+    headers = {"Authorization": f"Bearer {c._api_key}"}
+    try:
+        async with httpx.AsyncClient(timeout=c.timeout_s, transport=c._transport) as client:
+            r = await client.post(f"{c.base_url}{path}", json=payload, headers=headers)
+    except httpx.ConnectError as e:
+        raise LLMError(f"Can't reach the {c.provider} gateway at {c.base_url}.") from e
+    except httpx.TimeoutException as e:
+        raise LLMError(f"The {c.provider} gateway took longer than {c.timeout_s:.0f}s to answer.") from e
+
+    if r.status_code in (401, 403):
+        raise LLMError(f"The {c.provider} gateway rejected the API key (HTTP {r.status_code}).")
+    if r.status_code == 404:
+        raise LLMError(f"Model '{c.model}' isn't on the {c.provider} gateway. Check GET /models.")
+    if r.status_code == 429:
+        raise LLMError(f"The {c.provider} gateway is rate-limiting us. Try again shortly.")
+    if r.status_code != 200:
+        raise LLMError(f"The {c.provider} gateway returned HTTP {r.status_code}: {r.text[:200]}")
+    return r.json()
 
 
 class FallbackLLM:
@@ -200,6 +233,18 @@ def build_llm(model: str | None = None, *, background: bool = False, fallback: b
             chain.append(local)
         return FallbackLLM(*chain) if len(chain) > 1 else primary
     raise LLMError(f"Provider '{s.llm_provider}' isn't implemented yet.")
+
+
+def build_embedder(transport: httpx.AsyncBaseTransport | None = None) -> Embedder | None:
+    """The configured embedding model, or None (recall then ranks by entity and recency only).
+
+    No fallback model: vectors from two models can't be compared, so a failure just skips vectors for a turn.
+    """
+    s = get_settings()
+    if s.llm_provider != "asu" or not s.llm_embedding_model:
+        return None
+    return OpenAICompatEmbedder(s.llm_primary_base_url, s.llm_primary_api_key.get_secret_value(),
+                                s.llm_embedding_model, s.llm_timeout_s, transport=transport)
 
 
 def get_llm() -> LLM:

@@ -12,6 +12,7 @@ dependencies = [
     "opentelemetry-sdk>=1.45.1",
     "pyyaml>=6.0.3",
     "cryptography>=50.0.2",
+    "sqlite-vec>=0.1.9",
 ]
 
 [dependency-groups]
@@ -23,3 +24,7 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.uv]
+# uv's own Python builds can load SQLite extensions (sqlite-vec); the python.org macOS build can't.
+python-preference = "only-managed"

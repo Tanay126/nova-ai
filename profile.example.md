@@ -1,4 +1,6 @@
-<!-- Copy to data/profile.md (git-ignored) and fill in. NOVA reads it every turn. -->
+<!-- Copy to data/profile.md (git-ignored) and fill in. NOVA reads it every turn, and it goes to the
+     gateway on every turn: nothing sensitive here (health, money, relationships, other people's private
+     lives). Those belong in memory, where they're held back from chat. -->
 Tanay. Student at ASU, lives in Tempe (Arizona time).
 Working on: ...
 People who matter: ...

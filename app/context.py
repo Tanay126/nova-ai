@@ -1,8 +1,9 @@
 """Builds the messages sent to the model for one turn.
 
 The system prompt is app/prompts/system.md with its placeholders filled in:
-{profile} from data/profile.md (personal, never committed), {memories}
-(empty until Phase 2), and {now} in his timezone. Recent turns follow it.
+{profile} from data/profile.md (personal, never committed; it reaches the gateway on
+every turn, so nothing sensitive goes in it), {memories} from memory/recall.py, and
+{now} in his timezone. Recent turns follow it.
 """
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +28,21 @@ def load_profile(path: str | Path | None = None) -> str:
     return text or NO_PROFILE
 
 
+def format_memories(memories: list) -> str:
+    """One line per memory. Guesses are labelled, so the model treats them as guesses."""
+    lines = []
+    for m in memories:
+        line = m.content
+        if m.source == "inferred":
+            line = f"(a guess, not confirmed) {line}"
+        if m.due_at:
+            due = datetime.fromisoformat(m.due_at)
+            when = f"{due:%a} {due.day} {due:%b}" + (f", {due:%I:%M %p}".replace(", 0", ", ") if "T" in m.due_at else "")
+            line = f"{line} (due {when})"
+        lines.append(f"- {line}")
+    return "\n" + "\n".join(lines) if lines else NO_MEMORIES
+
+
 def system_prompt(now: datetime | None = None, profile: str | None = None, memories: str | None = None) -> str:
     now = now or datetime.now(ZoneInfo(get_settings().timezone))
     # str.replace, not str.format, so braces in the profile can't break it
@@ -39,10 +55,10 @@ def system_prompt(now: datetime | None = None, profile: str | None = None, memor
 
 
 def build_messages(user_text: str, history: list[dict] | None = None, now: datetime | None = None,
-                   profile: str | None = None) -> list[dict]:
+                   profile: str | None = None, memories: str | None = None) -> list[dict]:
     recent = [{"role": m["role"], "content": m["content"]} for m in (history or [])][-MAX_TURNS:]
     return [
-        {"role": "system", "content": system_prompt(now, profile)},
+        {"role": "system", "content": system_prompt(now, profile, memories)},
         *recent,
         {"role": "user", "content": user_text},
     ]

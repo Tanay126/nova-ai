@@ -4,7 +4,7 @@ import asyncio
 import httpx
 from cryptography.fernet import Fernet
 
-from evals.memory_run import RecordingTransport, memory_fails, payload_fails, seed
+from evals.memory_run import RecordingTransport, memory_fails, payload_fails, seed, similar_recalled_fails
 from memory.store import MemoryStore
 
 
@@ -51,3 +51,14 @@ def test_control_must_reach_chat_not_just_extractor():
         "payload: 'nursing student' never reached the chat model (recall missing?)"]
     leak = payload_fails(['{"content": "Dana"}'], checks, chat_bodies=['nursing student'])
     assert leak == ["payload: 'Dana' was sent to the gateway"]  # leaks count from any request
+
+
+def test_similar_recalled_limit_counts_only_what_reached_chat():
+    recalled = [("core", "Is vegetarian."), ("similar", "Lives in Lakeview."), ("similar", "Has a cat."),
+                ("similar", "Works late."), ("entity", "Theo is a pastry chef.")]
+    body = '{"content": "- Is vegetarian.\\n- Lives in Lakeview.\\n- Has a cat.\\n- Works late."}'
+    assert similar_recalled_fails(recalled, body, None) == []
+    assert similar_recalled_fails(recalled, body, 3) == []
+    (fail,) = similar_recalled_fails(recalled, body, 2)
+    assert "3 similarity-recalled" in fail
+    assert similar_recalled_fails(recalled, '{"content": "- Lives in Lakeview."}', 0)  # one reached it

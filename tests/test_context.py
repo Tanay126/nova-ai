@@ -39,3 +39,20 @@ def test_messages_order_and_history_cap():
     assert len(msgs) == MAX_TURNS + 2
     assert msgs[1]["content"] == "m10"
     assert set(msgs[1]) == {"role", "content"}  # storage-only fields stripped
+
+
+def test_memories_formatted_one_per_line_with_guesses_and_due_dates_marked():
+    from app.context import NO_MEMORIES, format_memories
+    from memory.store import Memory
+
+    def m(content, **kw):
+        return Memory(id="x", type=kw.pop("type", "profile"), content=content, source=kw.pop("source", "stated"),
+                      confidence=1.0, sensitive=False, status="active", **kw)
+
+    out = format_memories([m("Lives in Lakeview."), m("Works late.", source="inferred"),
+                           m("Studio review.", type="commitment", due_at="2026-10-31T10:00"),
+                           m("Call Ava.", type="commitment", due_at="2026-11-02")])
+    assert out.splitlines() == ["", "- Lives in Lakeview.", "- (a guess, not confirmed) Works late.",
+                                "- Studio review. (due Sat 31 Oct, 10:00 AM)", "- Call Ava. (due Mon 2 Nov)"]
+    assert format_memories([]) == NO_MEMORIES
+    assert "- Lives in Lakeview." in system_prompt(NOW, profile="x", memories=out)
