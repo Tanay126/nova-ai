@@ -193,3 +193,69 @@ def test_deleting_from_the_page_hides_the_source_turns(make):
         c.post("/chat", json={"text": "anything for the weekend?"})
         sent = gateway.bodies[-1]
         assert "Ironbark" not in sent and "oolong tea" in sent  # his turn and NOVA's reply to it
+
+
+# --- fail closed when learning is slow ---
+
+class SlowExtractor:
+    """Takes `delay` seconds per call (or raises), then returns the next ops."""
+
+    def __init__(self, delay, *outputs, error=None):
+        self.delay, self.outputs, self.error = delay, list(outputs), error
+
+    async def chat(self, messages, tools=None):
+        import asyncio
+        await asyncio.sleep(self.delay)
+        if self.error:
+            raise self.error
+        return LLMReply(text=json.dumps({"ops": self.outputs.pop(0) if self.outputs else []}), provider="fake",
+                        model="fake-1")
+
+
+def _slow(make, monkeypatch, extractor, replies):
+    from app import agent
+    monkeypatch.setattr(agent, "LEARN_WAIT_S", 0.2)
+    gateway, mem, chat_store = make(replies)
+    keeper = MemoryKeeper(mem, extractor, Recaller(mem, None))
+    app.dependency_overrides[get_memory] = lambda: keeper
+    return gateway, mem, chat_store
+
+
+def test_unfinished_learning_leaves_its_turn_out_without_hanging(make, monkeypatch):
+    import time
+    sensitive_add = {"op": "add", "type": "person", "content": "His made-up cousin Zed is in rehab.",
+                     "source": "stated", "sensitive": True, "asked_to_remember": True}
+    gateway, mem, _ = _slow(make, monkeypatch, SlowExtractor(0.6, [sensitive_add], [], []),
+                            ["I'll keep that to myself.", "Sure.", "Sure."])
+    with client() as c:
+        c.post("/chat", json={"text": "Please remember my made-up cousin Zed is in rehab."})
+        start = time.perf_counter()
+        r = c.post("/chat", json={"text": "what's for dinner?"})  # turn 1's learning is still running
+        assert r.status_code == 200 and time.perf_counter() - start < 0.5  # waited ~0.2 s, not the full 0.6 s
+        sent = gateway.bodies[-1]
+        assert "rehab" not in sent and "I'll keep that to myself." not in sent and "what's for dinner?" in sent
+        time.sleep(1.5)  # both turns' learning (one at a time, 0.6 s each) finishes; turn 1 is hidden for good
+        c.post("/chat", json={"text": "and dessert?"})
+        sent = gateway.bodies[-1]
+        assert "rehab" not in sent and "what's for dinner?" in sent  # turn 2 is back once its learning is done
+
+
+def test_slow_learning_that_stores_nothing_sensitive_brings_its_turn_back(make, monkeypatch):
+    import time
+    gateway, _, _ = _slow(make, monkeypatch, SlowExtractor(0.6, [], []), ["Oolong, good pick.", "Sure.", "Sure."])
+    with client() as c:
+        c.post("/chat", json={"text": "I've been drinking oolong tea lately."})
+        c.post("/chat", json={"text": "what's for dinner?"})
+        assert "oolong tea" not in gateway.bodies[-1]  # fail closed while unknown
+        time.sleep(1.4)
+        c.post("/chat", json={"text": "and dessert?"})
+        assert "oolong tea" in gateway.bodies[-1] and "what's for dinner?" in gateway.bodies[-1]
+
+
+def test_errored_learning_counts_as_finished(make, monkeypatch):
+    gateway, _, _ = _slow(make, monkeypatch, SlowExtractor(0, error=RuntimeError("extractor blew up")),
+                          ["Oolong, good pick.", "Sure."])
+    with client() as c:
+        c.post("/chat", json={"text": "I've been drinking oolong tea lately."})
+        r = c.post("/chat", json={"text": "what's for dinner?"})
+        assert r.status_code == 200 and "oolong tea" in gateway.bodies[-1]  # nothing stored, nothing to hide

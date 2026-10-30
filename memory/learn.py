@@ -60,7 +60,9 @@ class MemoryKeeper:
         self.llm = llm  # background model, JSON mode, temperature 0
         self.recaller = recaller  # chat recall, and which memories the extractor sees
         self.lock = asyncio.Lock()
-        self.pending: asyncio.Future | None = None  # the last turn's learning; the next turn waits for it
+        # Learning still running, with the (user, reply) message ids of its turn. A new turn waits briefly for
+        # these, then leaves out any turn whose learning hasn't finished (it might be about to be hidden).
+        self.inflight: dict[asyncio.Future, tuple[int, int]] = {}
 
     async def learn(self, user_text: str, reply: str, message_id: int | None = None) -> LearnResult:
         async with self.lock:

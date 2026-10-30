@@ -29,6 +29,7 @@ ONLY_FORGET = re.compile(r"^\s*(?:(?:please|pls|can you|could you|just|nova,?)\s
 ANOTHER_REQUEST = re.compile(
     r"(?:\b(?:and|then|also|but|plus)|,)\s+(?:what|how|why|when|where|who|which|can|could|would|should|will|do|does|"
     r"is|are|tell|give|help|remind|make|find|show|let|add|plan|write|suggest|recommend)\b", re.I)
+LEARN_WAIT_S = 10.0  # how long a turn waits for earlier turns' learning before leaving those turns out
 LABEL_WORDS = 8  # a forgotten memory is named by its first few words, enough to confirm without reciting it
 
 
@@ -122,10 +123,7 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
         trace_id = current_trace_id()
         turn.set_attributes({"nova.channel": msg.channel, "nova.input_chars": len(msg.text)})
 
-        # The last turn's learning may hide that turn (it stored something sensitive), so wait for it first.
-        if memory and memory.pending and not memory.pending.done():
-            await asyncio.wait({memory.pending})
-        history = store.for_prompt(MAX_TURNS)
+        history = await _history(store, memory)
         user_msg_id = store.add("user", msg.text, msg.channel, trace_id=trace_id)
 
         # A forget runs before the reply, so the reply can confirm what actually went (and recall can't bring it back).
@@ -191,11 +189,32 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
         else:
             task = asyncio.create_task(_learn(memory, msg.text, reply.text, user_msg_id, store, reply_id)) \
                 if memory else None
-        if memory:
-            memory.pending = task
+        if memory and not task.done():
+            memory.inflight[task] = (user_msg_id, reply_id)
         return TurnResult(reply.text, reply.provider, reply.model,
                           reply.input_tokens, reply.output_tokens, latency_ms, trace_id, task, recall_ms,
                           [(r.why, r.memory.content) for r in recalled.items] if recalled else [], forgot)
+
+
+async def _history(store: Store, memory: MemoryKeeper | None) -> list[dict]:
+    """Recent turns for the prompt. Earlier turns' learning may still hide some of them (sensitive, or a forget),
+    so wait up to LEARN_WAIT_S for it. Fail closed: a turn whose learning still hasn't finished is left out of
+    this prompt (not hidden; it comes back once its learning is done). Learning that errored counts as finished:
+    the extractor stored nothing from it, so there is nothing to hide."""
+    skip: set[int] = set()
+    if memory and memory.inflight:
+        running = [t for t in memory.inflight if not t.done()]
+        if running:
+            await asyncio.wait(running, timeout=LEARN_WAIT_S)
+        for t, ids in list(memory.inflight.items()):
+            if t.done():
+                del memory.inflight[t]
+                if not t.cancelled():
+                    t.exception()  # retrieved here, so an error doesn't surface later as an unhandled-task warning
+            else:
+                skip.update(ids)
+    rows = store.for_prompt(MAX_TURNS + len(skip))
+    return [m for m in rows if m["id"] not in skip][-MAX_TURNS:]
 
 
 def _done(learned: LearnResult) -> asyncio.Future:
