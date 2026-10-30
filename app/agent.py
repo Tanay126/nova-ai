@@ -4,6 +4,7 @@ Hand-written on purpose (see DECISIONS.md). Phase 1 is a single model call;
 tool calls get a bounded loop here in Phase 3. Every turn is one trace.
 """
 import asyncio
+import re
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -20,6 +21,10 @@ from app.telemetry import current_trace_id, tracer
 from channels.base import IncomingMessage
 from memory.learn import LearnResult, MemoryKeeper
 
+# "forget my gym stuff", "can you forget what I said about Sam"; not "I always forget my keys" or "don't forget".
+FORGET_REQUEST = re.compile(r"(^|[.!?]\s+|\b(please|pls|can you|could you|just)\s+)forget\b", re.I)
+LABEL_WORDS = 8  # a forgotten memory is named by its first few words, enough to confirm without reciting it
+
 
 @dataclass
 class TurnResult:
@@ -30,9 +35,10 @@ class TurnResult:
     output_tokens: int
     latency_ms: int
     trace_id: str
-    memory_task: asyncio.Task | None = None  # learning from this turn; runs after the reply
+    memory_task: asyncio.Future | None = None  # learning from this turn; runs after the reply (before, on a forget)
     recall_ms: int = 0
     recalled: list[tuple[str, str]] = field(default_factory=list)  # (why, content); evals only, never logged
+    forgot: int = 0  # memories removed by this turn's forget request
 
 
 async def _learn(memory: MemoryKeeper, text: str, reply: str, message_id: int) -> LearnResult:
@@ -49,10 +55,35 @@ async def _learn(memory: MemoryKeeper, text: str, reply: str, message_id: int) -
     return res
 
 
+def forget_note(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
+    """What a forget request removed, for this turn's prompt: a count, plus labels for non-sensitive memories only."""
+    ids = [i for a in learned.applied if a.startswith("forget ") for i in a.split(" ", 1)[1].split(",")]
+    if not ids:
+        return ("He asked you to forget something, but nothing you remember matched it. Say so in one short "
+                "line."), 0
+    gone = [memory.store.get(i) for i in ids]
+    labels = [" ".join(m.content.rstrip(".").split()[:LABEL_WORDS]) for m in gone if not m.sensitive]
+    private = sum(m.sensitive for m in gone)
+    what = "; ".join(labels) + (f"; plus {private} private one{'s' * (private > 1)}" if private else "")
+    return (f"Just now you forgot {len(gone)} memor{'y' if len(gone) == 1 else 'ies'} as he asked ({what}). "
+            "Confirm in one short line that it's gone, naming it in a few words; don't list them, no question."), len(gone)
+
+
 async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None = None) -> TurnResult:
     with tracer().start_as_current_span("nova.turn") as turn:
         trace_id = current_trace_id()
         turn.set_attributes({"nova.channel": msg.channel, "nova.input_chars": len(msg.text)})
+
+        history = store.recent(MAX_TURNS)
+        user_msg_id = store.add("user", msg.text, msg.channel, trace_id=trace_id)
+
+        # A forget runs before the reply, so the reply can confirm what actually went (and recall can't bring it back).
+        learned, note = None, None
+        if memory and FORGET_REQUEST.search(msg.text):
+            learned = await _learn(memory, msg.text, "(not replied yet)", user_msg_id)
+            note, forgot = forget_note(memory, learned)
+        else:
+            forgot = 0
 
         recalled, recall_ms = None, 0
         if memory and memory.recaller:
@@ -67,12 +98,10 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
                                      "nova.latency_ms": recall_ms})
 
         with tracer().start_as_current_span("context.build") as span:
-            history = store.recent(MAX_TURNS)
             messages = build_messages(msg.text, history,
-                                      memories=format_memories(recalled.memories) if recalled else None)
+                                      memories=format_memories(recalled.memories) if recalled else None, note=note)
             span.set_attributes({"nova.history_messages": len(history),
                                  "nova.prompt_chars": sum(len(m["content"]) for m in messages)})
-        user_msg_id = store.add("user", msg.text, msg.channel, trace_id=trace_id)
 
         with tracer().start_as_current_span("llm.chat") as span:
             start = time.perf_counter()
@@ -93,10 +122,14 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
         store.add("assistant", reply.text, msg.channel, trace_id=trace_id, provider=reply.provider,
                   model=reply.model, input_tokens=reply.input_tokens,
                   output_tokens=reply.output_tokens, latency_ms=latency_ms)
-        task = asyncio.create_task(_learn(memory, msg.text, reply.text, user_msg_id)) if memory else None
+        if learned is not None:  # already learned before the reply
+            task = asyncio.get_running_loop().create_future()
+            task.set_result(learned)
+        else:
+            task = asyncio.create_task(_learn(memory, msg.text, reply.text, user_msg_id)) if memory else None
         return TurnResult(reply.text, reply.provider, reply.model,
                           reply.input_tokens, reply.output_tokens, latency_ms, trace_id, task, recall_ms,
-                          [(r.why, r.memory.content) for r in recalled.items] if recalled else [])
+                          [(r.why, r.memory.content) for r in recalled.items] if recalled else [], forgot)
 
 
 def _local(t: datetime) -> datetime:

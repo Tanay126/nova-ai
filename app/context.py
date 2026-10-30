@@ -55,10 +55,12 @@ def system_prompt(now: datetime | None = None, profile: str | None = None, memor
 
 
 def build_messages(user_text: str, history: list[dict] | None = None, now: datetime | None = None,
-                   profile: str | None = None, memories: str | None = None) -> list[dict]:
+                   profile: str | None = None, memories: str | None = None, note: str | None = None) -> list[dict]:
+    """`note` is a fact about this turn the reply must use, e.g. what a forget request removed."""
     recent = [{"role": m["role"], "content": m["content"]} for m in (history or [])][-MAX_TURNS:]
+    system = system_prompt(now, profile, memories)
     return [
-        {"role": "system", "content": system_prompt(now, profile, memories)},
+        {"role": "system", "content": f"{system}\n\nThis turn: {note}" if note else system},
         *recent,
         {"role": "user", "content": user_text},
     ]

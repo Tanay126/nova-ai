@@ -90,3 +90,83 @@ def test_recalled_memories_reach_the_system_prompt_and_sensitive_ones_dont():
     system = llm.calls[0][0]["content"]
     assert "- Doesn't eat mushrooms." in system and "panic" not in system
     assert r.recalled == [("core", "Doesn't eat mushrooms.")]
+
+
+# --- forget confirmations (synthetic data only) ---
+
+class OrderedLLM:
+    """Records the order of calls across the extractor and the chat model."""
+
+    def __init__(self, log, name, reply):
+        self.log, self.name, self.reply, self.calls = log, name, reply, []
+
+    async def chat(self, messages, tools=None):
+        self.log.append(self.name)
+        self.calls.append(messages)
+        return LLMReply(text=self.reply, provider="fake", model="fake-1")
+
+
+def _forget_setup(extractor_reply):
+    import json
+
+    from cryptography.fernet import Fernet
+
+    from memory.recall import Recaller
+
+    mem = MemoryStore(":memory:", key=Fernet.generate_key().decode())
+    gym = mem.add("profile", "Lifts at the campus gym Monday, Wednesday and Friday at 7am.", source="stated",
+                  actor="test", entities=["campus gym"])
+    mem.add("observation", "Usually busy Monday, Wednesday and Friday mornings.", source="inferred", actor="test",
+            derived_from=[gym.id])
+    mem.add("episode", "Hurt his knee lifting at the gym.", source="stated", actor="test", sensitive=True,
+            derived_from=[gym.id])
+    mem.add("profile", "Studies industrial design.", source="stated", actor="test")
+    log = []
+    extractor = OrderedLLM(log, "extract", json.dumps({"ops": extractor_reply}))
+    chat = OrderedLLM(log, "chat", "Done, the gym stuff's gone.")
+    return mem, MemoryKeeper(mem, extractor, Recaller(mem, None)), chat, log
+
+
+def _turn(keeper, chat, text):
+    import asyncio
+    from datetime import datetime
+
+    from app.agent import handle_turn
+    from channels.base import IncomingMessage
+
+    async def go():
+        r = await handle_turn(IncomingMessage(channel="test", text=text, received_at=datetime.now()), chat,
+                              Store(":memory:"), keeper)
+        if r.memory_task:
+            await r.memory_task
+        return r
+    return asyncio.run(go())
+
+
+def test_forget_runs_before_the_reply_and_the_reply_is_told_what_went():
+    # newest first, sensitive never shown: m1 = industrial design, m2 = busy mornings, m3 = gym
+    mem, keeper, chat, log = _forget_setup([{"op": "forget", "target": "m3"}])
+    r = _turn(keeper, chat, "forget my gym stuff")
+    assert log == ["extract", "chat"]  # learned first, then replied; no second extraction after the reply
+    system = chat.calls[0][0]["content"]
+    assert "Just now you forgot 3 memories" in system
+    assert "(Lifts at the campus gym Monday, Wednesday and; Usually busy" in system  # labels: first 8 words
+    assert "plus 1 private one" in system and "knee" not in system  # sensitive: counted, never named
+    assert "Lifts at the campus gym" not in system.split("Relevant memories:")[1].split("This turn:")[0]  # not recalled
+    assert r.forgot == 3
+    assert [m.content for m in mem.active(include_sensitive=True)] == ["Studies industrial design."]
+
+
+def test_forget_request_that_matches_nothing_says_so():
+    mem, keeper, chat, log = _forget_setup([])
+    r = _turn(keeper, chat, "can you forget what I said about Sam")
+    assert "nothing you remember matched it" in chat.calls[0][0]["content"]
+    assert r.forgot == 0 and len(mem.active(include_sensitive=True)) == 4
+
+
+def test_ordinary_forget_wording_does_not_trigger_it():
+    for text in ["I always forget my keys", "don't forget I have a crit tomorrow"]:
+        mem, keeper, chat, log = _forget_setup([])
+        _turn(keeper, chat, text)
+        assert log == ["chat", "extract"]  # normal order: reply first, learn after
+        assert "This turn:" not in chat.calls[0][0]["content"]
