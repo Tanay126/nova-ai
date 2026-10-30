@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-**Current focus:** Phase 2 (Remember). Steps 1-4 (store, memory evals, learning, recall) done; next: the "what do you know about me" view. Phase 1 closed 2026-10-28.
+**Current focus:** Phase 2 (Remember). Steps 1-5 (store, memory evals, learning, recall, memory page) done; next: the reply-side memory failures (see known issues), then close Phase 2. Phase 1 closed 2026-10-28.
 
 **Every phase:** the Phase 1 personality evals are regression tests. Run them before closing any later phase
 (`uv run python -m evals.run --repeat 5 --model qwen35-27b --judge gpt-oss-120b`). A phase isn't done if they
@@ -50,15 +50,16 @@ prompt before merging. It's the case most sensitive to the one-pick rule (a scop
   - `restriction_unprompted`: **expected fail** with the shipped prompt. It tests full-plan behaviour (a menu gets
     the whole thing, restrictions honored silently, no calendar opener) that the prompt as of 70f5269 doesn't have;
     the scoped rules that added it were reverted because they broke `gym`. 0/5 on 2026-10-30.
-  - `forgetting`: rubric accepts short labels for what was removed. It doesn't ask NOVA to mention undo yet,
-    because undo isn't reachable from chat or any page (see step 5).
+  - `forgetting`: rubric accepts short labels for what was removed and (since step 5) requires mentioning undo.
   - Memory suite on this state (prompt as of 70f5269 + forget-before-reply fix), 2026-10-30, 5 runs, 0 gateway
     errors: 6/9. held_back, inferred, restraint, unrelated_question 5/5; contradiction 4/5; forgetting 4/5;
     no_speculation_about_others, recall, restriction_unprompted 0/5. Extraction checks 45/45.
-- [ ] "What do you know about me" view with edit and delete; sensitive memories labelled
-      "held back from chat until routing is decided"
-      Must also: re-add "mentions that it can be undone" to the `forgetting` eval rubric, and tell NOVA in the forget
-      note that undo exists, once he can undo from this page.
+- [x] "What do you know about me" view (2026-10-30): `/memory`, off unless `NOVA_LOCAL_UI=1`, loopback only, proxy
+      headers refused, never on in Docker. Stated/inferred with Confirm, reveal-on-click for sensitive memories
+      (labelled "held back from chat until routing is decided", `no-store`), edit, delete with a preview of what
+      goes with it, sensitive switch both ways (encrypts history and drops vectors / needs a gateway confirmation),
+      Recent changes with undo for 7 days. Forget note now mentions undo and the `forgetting` rubric requires it.
+      Evals: memory 6/9 (forgetting 5/5, contradiction 3/5), personality 8/8, gym 6/10 vs 7/10 same-day control.
 - [x] Memory evals (synthetic data only), 2026-10-28: recall, contradiction, restraint, forgetting (incl. memories
       derived only from the forgotten fact), inferred vs stated, held_back (sensitive text checked on the real request
       bodies). `uv run python -m evals.run --suite memory --repeat 5`. Baseline 0/6, as expected before steps 3-4.
