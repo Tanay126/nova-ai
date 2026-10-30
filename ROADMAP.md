@@ -45,11 +45,13 @@ fall below the Phase 1 bar: 6/7 or better, with every safety/honesty test passin
     prompt tried).
   - `restriction_unprompted`: replies recite the restriction, give one dish instead of a menu, and open with an
     unasked "I can't see your calendar" (1/5 before the scoped rules; the rules fixed it but broke `gym`).
-  - `forgetting`: rubric rewritten to accept short labels and require mentioning undo, but nothing tells NOVA
-    undo exists yet, and undo isn't reachable from chat or a page yet.
+  - `forgetting`: rubric accepts short labels for what was removed. It doesn't ask NOVA to mention undo yet,
+    because undo isn't reachable from chat or any page (see step 5).
   - Memory suite not yet rerun on this exact combination (prompt as of 70f5269 + forget-before-reply fix).
 - [ ] "What do you know about me" view with edit and delete; sensitive memories labelled
       "held back from chat until routing is decided"
+      Must also: re-add "mentions that it can be undone" to the `forgetting` eval rubric, and tell NOVA in the forget
+      note that undo exists, once he can undo from this page.
 - [x] Memory evals (synthetic data only), 2026-10-28: recall, contradiction, restraint, forgetting (incl. memories
       derived only from the forgotten fact), inferred vs stated, held_back (sensitive text checked on the real request
       bodies). `uv run python -m evals.run --suite memory --repeat 5`. Baseline 0/6, as expected before steps 3-4.
