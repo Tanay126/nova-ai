@@ -66,7 +66,8 @@ def forget_note(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
     private = sum(m.sensitive for m in gone)
     what = "; ".join(labels) + (f"; plus {private} private one{'s' * (private > 1)}" if private else "")
     return (f"Just now you forgot {len(gone)} memor{'y' if len(gone) == 1 else 'ies'} as he asked ({what}). "
-            "Confirm in one short line that it's gone, naming it in a few words; don't list them, no question."), len(gone)
+            "Confirm in one short line that it's gone, naming it in a few words, and that he can undo it on the memory "
+            "page for 7 days; don't list them, no question."), len(gone)
 
 
 async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None = None) -> TurnResult:

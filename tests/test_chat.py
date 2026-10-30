@@ -150,6 +150,7 @@ def test_forget_runs_before_the_reply_and_the_reply_is_told_what_went():
     assert log == ["extract", "chat"]  # learned first, then replied; no second extraction after the reply
     system = chat.calls[0][0]["content"]
     assert "Just now you forgot 3 memories" in system
+    assert "undo it on the memory page for 7 days" in system  # undo is real now (step 5)
     assert "(Lifts at the campus gym Monday, Wednesday and; Usually busy" in system  # labels: first 8 words
     assert "plus 1 private one" in system and "knee" not in system  # sensitive: counted, never named
     assert "Lifts at the campus gym" not in system.split("Relevant memories:")[1].split("This turn:")[0]  # not recalled
@@ -161,6 +162,7 @@ def test_forget_request_that_matches_nothing_says_so():
     mem, keeper, chat, log = _forget_setup([])
     r = _turn(keeper, chat, "can you forget what I said about Sam")
     assert "nothing you remember matched it" in chat.calls[0][0]["content"]
+    assert "undo" not in chat.calls[0][0]["content"]  # nothing went, so nothing to undo
     assert r.forgot == 0 and len(mem.active(include_sensitive=True)) == 4
 
 
