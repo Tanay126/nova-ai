@@ -212,3 +212,111 @@ def test_purge_also_wipes_the_vector(mem):
     mem.conn.execute("UPDATE memories SET updated_at = ? WHERE id = ?", (old, m.id))
     mem.purge()
     assert mem.conn.execute("SELECT COUNT(*) FROM memory_embeddings").fetchone()[0] == 0
+
+
+def test_older_memory_log_gets_the_flag_column(tmp_path):
+    db = tmp_path / "old.db"
+    conn = sqlite3.connect(db)  # memory_log before the flag column existed
+    conn.executescript("""CREATE TABLE memory_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL,
+        op TEXT NOT NULL, memory_id TEXT NOT NULL, prev_id TEXT, undoes INTEGER, actor TEXT NOT NULL,
+        message_id INTEGER, undone INTEGER NOT NULL DEFAULT 0);""")
+    conn.commit()
+    conn.close()
+    m = MemoryStore(db, key=KEY)
+    a = m.add("profile", "Lives in Lakeview.", source="stated", actor="test")
+    m.set_sensitive(a.id, True)
+    assert m.log()[0]["flag"] == "sensitive"
+
+
+# --- the memory page's writes (step 5) ---
+
+def _raw(mem, mem_id):
+    return mem.conn.execute("SELECT * FROM memories WHERE id = ?", (mem_id,)).fetchone()
+
+
+def _vectors(mem):
+    return {r[0] for r in mem.conn.execute("SELECT memory_id FROM memory_embeddings")}
+
+
+def test_making_sensitive_encrypts_every_version_and_drops_vectors(mem):
+    v1 = mem.add("person", "Ava from the climbing club owes him $40.", source="stated", actor="extractor",
+                 entities=["Ava"])
+    v2 = mem.update(v1.id, "Ava from the climbing club owes him $60.", source="stated", actor="user")
+    mem.set_embeddings("fake-embed-1", [(v1.id, [0.0, 1.0]), (v2.id, [1.0, 0.0])])  # incl. an old version's
+    v3 = mem.set_sensitive(v2.id, True)
+    assert v3.sensitive and v3.content == "Ava from the climbing club owes him $60." and v3.supersedes == v2.id
+    dump = "\n".join(str(tuple(r)) for r in mem.conn.execute("SELECT * FROM memories"))
+    assert "climbing" not in dump and "Ava" not in dump  # no version keeps the text or the name in plaintext
+    assert all(_raw(mem, i)["sensitive"] for i in (v1.id, v2.id, v3.id))
+    assert _vectors(mem) == set()
+    assert mem.get(v1.id).content.endswith("$40.")  # still readable with the key
+    assert [m.id for m in mem.by_entity("ava", include_sensitive=True)] == [v3.id]
+    assert mem.active() == [] and mem.needs_embedding("fake-embed-1") == []
+    entry = mem.log()[0]
+    assert (entry["op"], entry["actor"], entry["prev_id"], entry["flag"]) == ("update", "user", v2.id, "sensitive")
+
+
+def test_making_sensitive_also_encrypts_an_undone_edit(mem):
+    v1 = mem.add("episode", "Failed the Thursday stats quiz.", source="stated", actor="extractor")
+    v2 = mem.update(v1.id, "Failed the Thursday stats quiz badly.", source="stated", actor="user")
+    mem.undo(mem.log()[0]["id"])  # v2 is now a deleted newer version, still holding its text
+    mem.set_sensitive(v1.id, True)
+    assert _raw(mem, v2.id)["sensitive"] == 1 and "stats" not in _raw(mem, v2.id)["content"]
+
+
+def test_making_non_sensitive_needs_the_gateway_confirmation(mem):
+    s = mem.add("person", "His cousin is in rehab.", source="stated", actor="extractor", sensitive=True)
+    with pytest.raises(MemoryStoreError, match="sent to the gateway for embedding and in chat"):
+        mem.set_sensitive(s.id, False)
+    assert mem.get(s.id).status == "active" and len(mem.log()) == 1  # nothing changed
+    n = mem.set_sensitive(s.id, False, confirm_gateway=True)
+    assert not n.sensitive and _raw(mem, n.id)["content"] == "His cousin is in rehab."
+    assert [m.id for m in mem.needs_embedding("fake-embed-1")] == [n.id]  # embedded from now on
+    assert _raw(mem, s.id)["sensitive"] == 1 and "rehab" not in _raw(mem, s.id)["content"]  # old stays encrypted
+    assert mem.log()[0]["flag"] == "not_sensitive"
+
+
+def test_sensitivity_changes_refuse_without_a_key_or_when_unchanged():
+    m = MemoryStore(":memory:")
+    a = m.add("profile", "Lives in Lakeview.", source="stated", actor="test")
+    with pytest.raises(MemoryStoreError, match="MEMORY_KEY"):
+        m.set_sensitive(a.id, True)
+    assert _raw(m, a.id)["status"] == "active"
+    k = MemoryStore(":memory:", key=KEY)
+    b = k.add("profile", "Lives in Lakeview.", source="stated", actor="test")
+    with pytest.raises(MemoryStoreError, match="already not sensitive"):
+        k.set_sensitive(b.id, False, confirm_gateway=True)
+
+
+def test_undo_never_flips_the_sensitive_flag(mem):
+    a = mem.add("profile", "Lives in Lakeview.", source="stated", actor="test")
+    mem.set_sensitive(a.id, True)
+    with pytest.raises(MemoryStoreError, match="sensitive switch"):
+        mem.undo(mem.log()[0]["id"])
+
+
+def test_sensitive_flip_keeps_derived_links(mem):
+    gym = mem.add("profile", "Lifts at the campus gym at 7am.", source="stated", actor="test")
+    busy = mem.add("observation", "Busy early mornings.", source="inferred", actor="test", derived_from=[gym.id])
+    new = mem.set_sensitive(gym.id, True)
+    assert mem.get(busy.id).derived_from == [new.id]
+
+
+def test_confirm_turns_inferred_into_stated(mem):
+    g = mem.add("observation", "Seems to prefer mornings.", source="inferred", actor="extractor")
+    c = mem.confirm(g.id)
+    assert (c.source, c.confidence, c.content, c.supersedes) == ("stated", 1.0, g.content, g.id)
+    assert mem.log()[0]["actor"] == "user"
+    with pytest.raises(MemoryStoreError, match="nothing to confirm"):
+        mem.confirm(c.id)
+    mem.undo(mem.log()[0]["id"])
+    assert mem.get(g.id).status == "active"
+
+
+def test_forget_preview_matches_forget_and_changes_nothing(mem):
+    gym = mem.add("profile", "Lifts at the campus gym at 7am.", source="stated", actor="test")
+    busy = mem.add("observation", "Busy early mornings.", source="inferred", actor="test", derived_from=[gym.id])
+    n = len(mem.log())
+    preview = mem.forget_preview(gym.id)
+    assert preview == [gym.id, busy.id] and len(mem.log()) == n
+    assert mem.forget(gym.id, actor="user") == preview

@@ -11,6 +11,9 @@ Rules this enforces (see the nova-builder memory reference and DECISIONS.md):
   are left out of listings unless the caller asks for them. Until routing is
   decided they are held back from chat, so recall must never ask for them.
   Their entities are stored as keyed hashes so they can still be found by name.
+- Making a memory sensitive encrypts every stored version of its text (earlier versions in the change
+  history included) and deletes their vectors. Making one non-sensitive needs an explicit confirmation,
+  because its text will then go to the gateway for embedding and in chat. Undo never flips the flag.
 - Sensitive memories are never embedded. Each vector is stored with the ID of the model that made it,
   and searches only compare vectors from the same model (sqlite-vec, brute force: fine at this size).
 """
@@ -69,11 +72,15 @@ CREATE TABLE IF NOT EXISTS memory_log (
     undoes     INTEGER REFERENCES memory_log(id),
     actor      TEXT NOT NULL,                  -- 'extractor' | 'user' | 'forget' | 'system'
     message_id INTEGER,
-    undone     INTEGER NOT NULL DEFAULT 0
+    undone     INTEGER NOT NULL DEFAULT 0,
+    flag       TEXT                            -- update only: 'sensitive' | 'not_sensitive' when it flipped the flag
 );
 """
 # Columns added after the first release; created on older databases at startup.
-LATER_COLUMNS = {"restriction": "INTEGER NOT NULL DEFAULT 0", "due_at": "TEXT"}
+LATER_COLUMNS = {"memories": {"restriction": "INTEGER NOT NULL DEFAULT 0", "due_at": "TEXT"},
+                 "memory_log": {"flag": "TEXT"}}
+GATEWAY_WARNING = ("Making this memory non-sensitive means its text will be sent to the gateway for embedding "
+                   "and in chat. Confirm to go ahead.")
 
 
 class MemoryStoreError(RuntimeError):
@@ -135,10 +142,11 @@ class MemoryStore:
             raise MemoryStoreError("This Python's sqlite3 can't load extensions, so sqlite-vec won't load. "
                                    "Use uv's managed Python (pyproject.toml sets this).") from e
         self.conn.executescript(SCHEMA)
-        have = {r["name"] for r in self.conn.execute("PRAGMA table_info(memories)")}
-        for col, ddl in LATER_COLUMNS.items():
-            if col not in have:
-                self.conn.execute(f"ALTER TABLE memories ADD COLUMN {col} {ddl}")
+        for table, cols in LATER_COLUMNS.items():
+            have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for col, ddl in cols.items():
+                if col not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
         self._fernet = Fernet(key.encode()) if key else None
         self._hash_key = hashlib.sha256(b"nova-entity:" + key.encode()).digest()  # used only with a key
 
@@ -187,6 +195,13 @@ class MemoryStore:
 
         A memory with another, still-active source survives: it wasn't derived only from this one.
         """
+        gone = self.forget_preview(mem_id)
+        for gid in gone:
+            self.delete(gid, actor=actor, message_id=message_id)
+        return gone
+
+    def forget_preview(self, mem_id: str) -> list[str]:
+        """The ids forget() would delete, the memory itself first. Changes nothing."""
         self._require(mem_id, "active")
         gone = [mem_id]
         changed = True
@@ -196,9 +211,44 @@ class MemoryStore:
                 if m.id not in gone and m.derived_from and all(d in gone for d in m.derived_from):
                     gone.append(m.id)
                     changed = True
-        for gid in gone:
-            self.delete(gid, actor=actor, message_id=message_id)
         return gone
+
+    def confirm(self, mem_id: str, *, actor: str = "user") -> Memory:
+        """He confirmed an inferred memory: it becomes stated, at full confidence. A logged update, so undoable."""
+        old = self._require(mem_id, "active")
+        if old.source != "inferred":
+            raise MemoryStoreError(f"Memory {mem_id} is {old.source}, not inferred; there's nothing to confirm.")
+        return self.update(mem_id, old.content, source="stated", actor=actor)
+
+    def set_sensitive(self, mem_id: str, sensitive: bool, *, actor: str = "user",
+                      confirm_gateway: bool = False) -> Memory:
+        """Flip the sensitive flag through a logged update that supersedes the memory.
+
+        Making it sensitive encrypts the new version, encrypts every earlier version still holding the text in
+        plaintext (the change history), and deletes all their vectors. Making it non-sensitive refuses unless
+        `confirm_gateway` is True (see GATEWAY_WARNING); earlier versions stay encrypted.
+        """
+        old = self._require(mem_id, "active")
+        if old.sensitive == sensitive:
+            raise MemoryStoreError(f"Memory {mem_id} is already {'sensitive' if sensitive else 'not sensitive'}.")
+        if not self._fernet:
+            raise MemoryStoreError("MEMORY_KEY isn't set, so sensitive memories can't be encrypted or read.")
+        if not sensitive and not confirm_gateway:
+            raise MemoryStoreError(GATEWAY_WARNING)
+        with self.conn:
+            new_id = self._insert(old.type, old.content, old.source, old.entities, old.confidence, sensitive,
+                                  old.id, None, derived_from=old.derived_from, restriction=old.restriction,
+                                  due_at=old.due_at, commit=False)
+            for child in self._children(old.id):
+                ids = [new_id if d == old.id else d for d in child.derived_from]
+                self.conn.execute("UPDATE memories SET derived_from = ? WHERE id = ?", (json.dumps(ids), child.id))
+            self._set_status(old.id, "superseded")
+            if sensitive:
+                for vid in self._versions(old.id):
+                    self._encrypt_in_place(vid)
+            self._log("update", new_id, actor, None, prev_id=old.id,
+                      flag="sensitive" if sensitive else "not_sensitive", commit=False)
+        return self.get(new_id)
 
     def undo(self, log_id: int, *, actor: str = "user") -> None:
         """Reverse one add, update or delete. Refuses if a later change depends on it."""
@@ -207,6 +257,9 @@ class MemoryStore:
             raise MemoryStoreError(f"Log entry {log_id} isn't an add, update or delete.")
         if row["undone"]:
             raise MemoryStoreError(f"Log entry {log_id} is already undone.")
+        if row["flag"]:
+            raise MemoryStoreError("That change made the memory sensitive or not sensitive. Undo doesn't flip "
+                                   "the flag; use the sensitive switch on the memory instead.")
         mem = self.get(row["memory_id"])
         if mem.content == "" and mem.status == "deleted":
             raise MemoryStoreError(f"Memory {mem.id} was purged; its content is gone.")
@@ -347,10 +400,10 @@ class MemoryStore:
             self.conn.commit()
         return mem_id
 
-    def _log(self, op, mem_id, actor, message_id, prev_id=None, undoes=None, commit=True) -> None:
+    def _log(self, op, mem_id, actor, message_id, prev_id=None, undoes=None, flag=None, commit=True) -> None:
         self.conn.execute(
-            "INSERT INTO memory_log (at, op, memory_id, prev_id, undoes, actor, message_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)", (_now(), op, mem_id, prev_id, undoes, actor, message_id))
+            "INSERT INTO memory_log (at, op, memory_id, prev_id, undoes, actor, message_id, flag) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (_now(), op, mem_id, prev_id, undoes, actor, message_id, flag))
         if commit:
             self.conn.commit()
 
@@ -362,6 +415,36 @@ class MemoryStore:
         if mem.status != status:
             raise MemoryStoreError(f"Memory {mem_id} is {mem.status}, not {status}.")
         return mem
+
+    def _versions(self, mem_id: str) -> list[str]:
+        """Every stored version of a memory: rows linked to it by `supersedes`, in either direction.
+
+        Either direction, because an undone edit leaves a deleted newer version that still holds its text.
+        """
+        seen, todo = set(), [mem_id]
+        while todo:
+            vid = todo.pop()
+            if vid in seen:
+                continue
+            seen.add(vid)
+            row = self._row(vid)
+            if row["supersedes"]:
+                todo.append(row["supersedes"])
+            todo += [r["id"] for r in self.conn.execute("SELECT id FROM memories WHERE supersedes = ?", (vid,))]
+        return sorted(seen)
+
+    def _encrypt_in_place(self, mem_id: str) -> None:
+        """Encrypt a stored version's text and drop its vector. Purged (empty) and already-sensitive rows only
+        lose the vector."""
+        row = self._row(mem_id)
+        if not row["sensitive"] and row["content"]:
+            ents = json.loads(row["entities"])
+            self.conn.execute(
+                "UPDATE memories SET content = ?, entities = ?, entity_keys = ?, sensitive = 1 WHERE id = ?",
+                (self._fernet.encrypt(row["content"].encode()).decode(),
+                 self._fernet.encrypt(row["entities"].encode()).decode(),
+                 json.dumps([self._entity_key(e) for e in ents]), mem_id))
+        self.conn.execute("DELETE FROM memory_embeddings WHERE memory_id = ?", (mem_id,))
 
     def _children(self, mem_id: str) -> list[Memory]:
         return [m for m in self.active(include_sensitive=True) if mem_id in m.derived_from]
