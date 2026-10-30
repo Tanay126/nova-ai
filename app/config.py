@@ -66,6 +66,8 @@ class Settings(BaseSettings):
 
     # Safety
     kill_switch: bool = False  # pauses proactive activity and all write tools
+    # The memory page (/memory) and its routes. Off unless NOVA_LOCAL_UI=1; never on inside a container.
+    nova_local_ui: bool = False
 
     @model_validator(mode="after")
     def _enforce_free_only(self):

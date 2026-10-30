@@ -13,6 +13,16 @@ uv run uvicorn app.main:app --reload
 # optional: cp profile.example.md data/profile.md and fill it in
 ```
 
+## The memory page (off by default)
+
+```bash
+NOVA_LOCAL_UI=1 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+# open http://127.0.0.1:8000/memory
+```
+
+It only answers this machine: loopback clients, a `localhost`/`127.0.0.1` Host header, and no proxy headers.
+It is never on inside Docker. Run it directly, not behind a proxy or tunnel.
+
 ## Test it
 
 ```bash

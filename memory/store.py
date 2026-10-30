@@ -252,20 +252,10 @@ class MemoryStore:
 
     def undo(self, log_id: int, *, actor: str = "user") -> None:
         """Reverse one add, update or delete. Refuses if a later change depends on it."""
-        row = self.conn.execute("SELECT * FROM memory_log WHERE id = ?", (log_id,)).fetchone()
-        if not row or row["op"] not in ("add", "update", "delete"):
-            raise MemoryStoreError(f"Log entry {log_id} isn't an add, update or delete.")
-        if row["undone"]:
-            raise MemoryStoreError(f"Log entry {log_id} is already undone.")
-        if row["flag"]:
-            raise MemoryStoreError("That change made the memory sensitive or not sensitive. Undo doesn't flip "
-                                   "the flag; use the sensitive switch on the memory instead.")
+        if problem := self.undo_problem(log_id):
+            raise MemoryStoreError(problem)
+        row = self.log_entry(log_id)
         mem = self.get(row["memory_id"])
-        if mem.content == "" and mem.status == "deleted":
-            raise MemoryStoreError(f"Memory {mem.id} was purged; its content is gone.")
-        expected = {"add": "active", "update": "active", "delete": "deleted"}[row["op"]]
-        if mem.status != expected:
-            raise MemoryStoreError(f"Memory {mem.id} changed after log entry {log_id}; undo that change first.")
         with self.conn:
             if row["op"] == "add":
                 self._set_status(mem.id, "deleted")
@@ -276,6 +266,24 @@ class MemoryStore:
                 self._set_status(mem.id, "active")
             self.conn.execute("UPDATE memory_log SET undone = 1 WHERE id = ?", (log_id,))
             self._log("undo", mem.id, actor, None, undoes=log_id, commit=False)
+
+    def undo_problem(self, log_id: int) -> str | None:
+        """Why undo(log_id) would be refused, or None if it would work. Changes nothing."""
+        row = self.log_entry(log_id)
+        if not row or row["op"] not in ("add", "update", "delete"):
+            return f"Log entry {log_id} isn't an add, update or delete."
+        if row["undone"]:
+            return f"Log entry {log_id} is already undone."
+        if row["flag"]:
+            return ("That change made the memory sensitive or not sensitive. Undo doesn't flip the flag; use the "
+                    "sensitive switch on the memory instead.")
+        mem = self.get(row["memory_id"])
+        if mem.content == "" and mem.status == "deleted":
+            return f"Memory {mem.id} was purged; its content is gone."
+        expected = {"add": "active", "update": "active", "delete": "deleted"}[row["op"]]
+        if mem.status != expected:
+            return f"Memory {mem.id} changed after log entry {log_id}; undo that change first."
+        return None
 
     def purge(self, older_than_days: int = PURGE_AFTER_DAYS) -> int:
         """Wipe the content of memories deleted more than `older_than_days` ago. Returns how many."""
@@ -355,6 +363,10 @@ class MemoryStore:
         except sqlite3.OperationalError as e:  # e.g. a vector of the wrong length
             raise MemoryStoreError(f"Vector search failed: {e}") from e
         return [(self._to_memory(r), 1.0 - r["dist"]) for r in rows]
+
+    def log_entry(self, log_id: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM memory_log WHERE id = ?", (log_id,)).fetchone()
+        return dict(row) if row else None
 
     def log(self, limit: int = 50) -> list[dict]:
         rows = self.conn.execute("SELECT * FROM memory_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()

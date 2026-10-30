@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>NOVA memory</title>
+<style>
+  :root {
+    --bg: #f7f6f3; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6a66;
+    --me: #1d1d1b; --me-text: #f7f6f3; --line: #e4e2dc; --error: #b42318; --tag: #efede7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413; --panel: #1e1e1c; --text: #ecebe6; --muted: #9a998f;
+      --me: #ecebe6; --me-text: #141413; --line: #2e2e2b; --error: #f97066; --tag: #2a2a27;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--text); margin: 0 auto; max-width: 760px; padding: 0 16px 48px;
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
+  header { padding: 20px 0 12px; display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; }
+  header a { margin-left: auto; color: var(--muted); font-size: 13px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 28px 0 8px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
+  .text { white-space: pre-wrap; word-wrap: break-word; }
+  .held { color: var(--muted); font-style: italic; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { background: var(--tag); border-radius: 6px; padding: 0 6px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  button {
+    font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px;
+    background: transparent; color: var(--text); cursor: pointer;
+  }
+  button.primary { background: var(--me); color: var(--me-text); border-color: var(--me); }
+  button.danger { color: var(--error); }
+  button:disabled { opacity: .4; cursor: default; }
+  textarea {
+    width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px; min-height: 60px; margin-top: 6px;
+  }
+  .change { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .change .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .change .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .why { color: var(--muted); font-size: 12px; }
+  #status { color: var(--error); min-height: 1.5em; margin-top: 10px; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<header><h1>What NOVA knows about you</h1><a href="/">Back to chat</a></header>
+<div id="status" role="status" aria-live="polite"></div>
+<main id="memories"><p class="empty">Loading…</p></main>
+<h2>Recent changes</h2>
+<p class="why">Anything from the last 7 days can be undone unless a later change depends on it.</p>
+<section id="changes"></section>
+<script>
+// Sensitive text is fetched one memory at a time, only on click, and kept only in the page (never stored).
+const NAMES = {profile: 'About you', preference: 'Preferences', person: 'People', commitment: 'Commitments',
+               episode: 'Things that happened', observation: 'Observations'};
+const status = document.getElementById('status');
+let heldBackLabel = '';
+
+async function api(path, body) {
+  const r = await fetch('/memory/api' + path, {
+    method: 'POST', cache: 'no-store', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-NOVA-UI': '1'}, body: JSON.stringify(body || {}),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const detail = typeof data.detail === 'string' ? data.detail : `Request failed (HTTP ${r.status}).`;
+    const err = new Error(detail); err.status = r.status; throw err;
+  }
+  return data;
+}
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'onclick') e.onclick = v; else if (k === 'class') e.className = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+
+function day(iso) { return iso ? new Date(iso).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'}) : ''; }
+
+async function run(fn) {
+  status.textContent = '';
+  try { await fn(); } catch (e) { status.textContent = e.message; }
+}
+
+function card(m) {
+  const text = m.held_back
+    ? el('div', {class: 'text held'}, 'Private: ' + heldBackLabel + '.')
+    : el('div', {class: 'text'}, m.content);
+  const meta = el('div', {class: 'meta'},
+    el('span', {class: 'tag'}, m.source === 'inferred' ? `inferred · ${Math.round(m.confidence * 100)}%` : m.source),
+    m.restriction ? el('span', {class: 'tag'}, 'restriction') : null,
+    m.due_at ? el('span', {class: 'tag'}, 'due ' + m.due_at.replace('T', ' ')) : null,
+    m.derived ? el('span', {class: 'tag'}, 'derived') : null,
+    el('span', {}, (m.source_message_id ? `from turn #${m.source_message_id} · ` : '') + day(m.created_at)));
+  const actions = el('div', {class: 'actions'});
+  const box = el('div', {class: 'card'}, text, meta, actions);
+
+  if (m.held_back) {
+    const btn = el('button', {onclick: () => run(async () => {
+      if (btn.dataset.shown) { text.textContent = 'Private: ' + heldBackLabel + '.'; text.className = 'text held';
+        btn.textContent = 'Reveal'; delete btn.dataset.shown; return; }
+      const r = await api(`/memories/${m.id}/reveal`);
+      text.textContent = r.content; text.className = 'text'; btn.textContent = 'Hide'; btn.dataset.shown = '1';
+    })}, 'Reveal');
+    actions.append(btn);
+  }
+  if (m.source === 'inferred') {
+    actions.append(el('button', {class: 'primary', title: 'Turn this guess into a fact',
+      onclick: () => run(async () => { await api(`/memories/${m.id}/confirm`); await load(); })}, 'Confirm'));
+  }
+  actions.append(el('button', {onclick: () => run(() => startEdit(m, box, text))}, 'Edit'));
+  actions.append(el('button', {onclick: () => run(async () => {
+    if (m.held_back) {
+      if (!confirm('Make this memory non-sensitive?\n\nIts text will be sent to the ASU gateway for embedding, '
+                   + 'and it can appear in chat prompts sent to the gateway.')) return;
+      await api(`/memories/${m.id}/sensitive`, {sensitive: false, confirm_gateway: true});
+    } else {
+      if (!confirm('Make this memory sensitive?\n\nIt and its earlier versions get encrypted, its vector is deleted, '
+                   + 'and it is held back from chat.')) return;
+      await api(`/memories/${m.id}/sensitive`, {sensitive: true});
+    }
+    await load();
+  })}, m.held_back ? 'Make not sensitive' : 'Make sensitive'));
+  actions.append(el('button', {class: 'danger', onclick: () => run(async () => {
+    const p = await api(`/memories/${m.id}/forget-preview`);
+    const extra = p.items.slice(1).map(i => '  • ' + i.label).join('\n');
+    const msg = 'Delete this memory?' + (extra ? `\n\nThese were concluded only from it and go too:\n${extra}` : '')
+      + '\n\nYou can undo this below for 7 days.';
+    if (!confirm(msg)) return;
+    await api(`/memories/${m.id}/forget`, {expect: p.ids});
+    await load();
+  })}, 'Delete'));
+  return box;
+}
+
+async function startEdit(m, box, text) {
+  let current = m.content;
+  if (m.held_back) current = (await api(`/memories/${m.id}/reveal`)).content;
+  const area = el('textarea', {'aria-label': 'Memory text', maxlength: '2000'});
+  area.value = current;
+  const save = el('button', {class: 'primary', onclick: () => run(async () => {
+    const v = area.value.trim();
+    if (!v || v === current) { await load(); return; }
+    await api(`/memories/${m.id}/edit`, {content: v});
+    await load();
+  })}, 'Save');
+  const cancel = el('button', {onclick: () => run(load)}, 'Cancel');
+  box.replaceChildren(area, el('div', {class: 'actions'}, save, cancel));
+  area.focus();
+}
+
+const OPS = {add: 'Added', update: 'Changed', delete: 'Deleted', undo: 'Undid a change to', purge: 'Wiped'};
+function changeRow(c) {
+  let what = OPS[c.op] || c.op;
+  if (c.flag === 'sensitive') what = 'Made sensitive:';
+  if (c.flag === 'not_sensitive') what = 'Made not sensitive:';
+  const right = c.undoable
+    ? el('button', {onclick: () => run(async () => { await api(`/changes/${c.id}/undo`); await load(); })}, 'Undo')
+    : el('span', {class: 'why'}, c.why_not || '');
+  return el('div', {class: 'change'},
+    el('span', {class: 'what'}, `${what} ${c.label}`, el('span', {class: 'why'}, ` · by ${c.actor}`)),
+    el('span', {class: 'when'}, day(c.at)), right);
+}
+
+async function load() {
+  const [list, changes] = await Promise.all([api('/list'), api('/changes')]);
+  heldBackLabel = list.held_back_label;
+  const main = document.getElementById('memories');
+  main.replaceChildren();
+  if (!list.groups.length) main.append(el('p', {class: 'empty'}, "NOVA doesn't remember anything yet."));
+  for (const g of list.groups) {
+    main.append(el('h2', {}, NAMES[g.type] || g.type));
+    for (const m of g.memories) main.append(card(m));
+  }
+  const log = document.getElementById('changes');
+  log.replaceChildren(...changes.map(changeRow));
+  if (!changes.length) log.append(el('p', {class: 'empty'}, 'No changes yet.'));
+}
+
+run(load);
+</script>
+</body>
+</html>
