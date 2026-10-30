@@ -1,0 +1,148 @@
+# Synthetic data only. Messages holding now-sensitive text are hidden from every later prompt, checked on the
+# request bodies that would actually leave the machine (a recording transport, as the held_back eval uses).
+import json
+import sqlite3
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+
+from app import config
+from app.llm import LLMReply, OpenAICompatLLM
+from app.main import app, get_llm, get_memory, get_store
+from app.store import Store
+from memory.learn import MemoryKeeper
+from memory.recall import Recaller
+from memory.store import MemoryStore
+
+UI = {"X-NOVA-UI": "1"}
+
+
+class RecordingGateway:
+    """Stands in for /chat/completions: keeps every request body and answers with scripted replies."""
+
+    def __init__(self, replies):
+        self.replies, self.bodies = list(replies), []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.bodies.append(json.dumps(json.loads(request.content), ensure_ascii=False))
+        text = self.replies.pop(0) if self.replies else "Okay."
+        return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+    def llm(self):
+        return OpenAICompatLLM("https://gateway.test/v1", "k", "fake-chat", transport=httpx.MockTransport(self.handler))
+
+
+class Extractor:
+    def __init__(self, *outputs):
+        self.outputs = list(outputs)
+
+    async def chat(self, messages, tools=None):
+        return LLMReply(text=json.dumps({"ops": self.outputs.pop(0) if self.outputs else []}), provider="fake",
+                        model="fake-1")
+
+
+@pytest.fixture
+def make(monkeypatch):
+    monkeypatch.setenv("NOVA_LOCAL_UI", "1")
+    monkeypatch.setattr(config, "in_container", lambda: False)
+    config.get_settings.cache_clear()
+
+    def _make(replies, extractor_ops=()):
+        gateway = RecordingGateway(replies)
+        mem = MemoryStore(":memory:", key=Fernet.generate_key().decode())
+        chat_store = Store(":memory:")
+        keeper = MemoryKeeper(mem, Extractor(*extractor_ops), Recaller(mem, None))
+        app.dependency_overrides[get_llm] = gateway.llm
+        app.dependency_overrides[get_store] = lambda: chat_store
+        app.dependency_overrides[get_memory] = lambda: keeper
+        return gateway, mem, chat_store
+
+    yield _make
+    app.dependency_overrides.clear()
+
+
+def client():
+    return TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000), headers=UI)
+
+
+def test_making_a_memory_sensitive_hides_the_conversation_so_far(make):
+    gateway, mem, chat_store = make(["Quokka Labs, nice. When do you start?", "Monday, got it.", "Sure.", "Sure."])
+    with client() as c:
+        c.post("/chat", json={"text": "My made-up cousin Zed just got a job at Quokka Labs."})
+        c.post("/chat", json={"text": "He starts Monday."})
+        assert "Quokka Labs" in gateway.bodies[-1]  # before the switch the window carries it
+        m = mem.add("person", "Cousin Zed works at Quokka Labs.", source="stated", actor="test", entities=["Zed"])
+        r = c.post(f"/memory/api/memories/{m.id}/sensitive", json={"sensitive": True, "expect_derived": []})
+        assert r.status_code == 200 and r.json()["messages_hidden"] == 4
+        c.post("/chat", json={"text": "what should I cook tonight?"})
+        sent = gateway.bodies[-1]
+        for text in ["Quokka", "When do you start?", "He starts Monday", "Monday, got it."]:  # his and NOVA's
+            assert text not in sent
+        assert "what should I cook tonight?" in sent
+        c.post("/chat", json={"text": "something with rice"})
+        assert "what should I cook tonight?" in gateway.bodies[-1]  # later messages still go (c)
+        assert len(c.get("/history").json()) == 8  # nothing is lost locally
+
+
+def test_a_sensitive_memory_from_the_extractor_hides_its_turn_from_the_next_one(make):
+    sensitive_add = {"op": "add", "type": "person", "content": "His made-up cousin Zed is in rehab.",
+                     "source": "stated", "entities": ["Zed"], "sensitive": True, "asked_to_remember": True}
+    gateway, mem, chat_store = make(["Oolong, good pick.", "I'll keep that to myself.", "Sure."],
+                                    extractor_ops=[[], [sensitive_add]])
+    with client() as c:
+        c.post("/chat", json={"text": "I've been drinking oolong tea lately."})
+        c.post("/chat", json={"text": "Please remember my made-up cousin Zed is in rehab."})
+        assert "rehab" in gateway.bodies[-1]  # the turn he types it still reaches the gateway (unavoidable)
+        c.post("/chat", json={"text": "any plans for the weekend?"})
+        sent = gateway.bodies[-1]
+        assert "rehab" not in sent and "I'll keep that to myself." not in sent
+        assert "oolong tea" in sent and "Oolong, good pick." in sent  # non-sensitive turns still go (c)
+    assert [m.sensitive for m in mem.active(include_sensitive=True)] == [True]
+    assert [r["hidden"] for r in chat_store.recent()] == [0, 0, 1, 1, 0, 0]
+
+
+def test_derived_memories_are_listed_and_changed_only_when_he_says_so(make):
+    _, mem, _ = make([])
+    gym = mem.add("profile", "Goes to a made-up clinic every Tuesday.", source="stated", actor="test")
+    busy = mem.add("observation", "Busy Tuesday afternoons.", source="inferred", actor="test", derived_from=[gym.id])
+    early = mem.add("observation", "Leaves early on Tuesdays.", source="inferred", actor="test",
+                    derived_from=[busy.id])
+    mem.add("profile", "Studies industrial design.", source="stated", actor="test")  # unrelated
+    with client() as c:
+        p = c.post(f"/memory/api/memories/{gym.id}/sensitive-preview", json={}).json()
+        assert {d["id"] for d in p["derived"]} == {busy.id, early.id}
+        assert not any(mem.get(i).sensitive for i in (busy.id, early.id))  # the preview changed nothing
+        stale = c.post(f"/memory/api/memories/{gym.id}/sensitive", json={"sensitive": True, "expect_derived": []})
+        assert stale.status_code == 409 and not mem.get(gym.id).sensitive
+        ids = [d["id"] for d in p["derived"]]
+        r = c.post(f"/memory/api/memories/{gym.id}/sensitive", json={"sensitive": True, "expect_derived": ids})
+        assert r.status_code == 200 and r.json()["also_made_sensitive"] == []
+        assert {m.content for m in mem.active()} == {"Leaves early on Tuesdays.", "Busy Tuesday afternoons.",
+                                                     "Studies industrial design."}  # untouched: he said no
+        assert set(mem.derived_not_sensitive(r.json()["id"])) == {busy.id, early.id}  # still linked, still plain
+
+    _, mem2, _ = make([])
+    a = mem2.add("profile", "Goes to a made-up clinic every Tuesday.", source="stated", actor="test")
+    b = mem2.add("observation", "Busy Tuesday afternoons.", source="inferred", actor="test", derived_from=[a.id])
+    with client() as c:
+        r = c.post(f"/memory/api/memories/{a.id}/sensitive",
+                   json={"sensitive": True, "expect_derived": [b.id], "include_derived": True})
+        assert r.status_code == 200 and r.json()["also_made_sensitive"] == [b.id]
+    assert mem2.active() == []  # both held back now
+
+
+def test_older_messages_table_gets_the_hidden_column(tmp_path):
+    db = tmp_path / "old.db"
+    conn = sqlite3.connect(db)
+    conn.executescript("""CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL,
+        content TEXT NOT NULL, channel TEXT NOT NULL, created_at TEXT NOT NULL, trace_id TEXT, provider TEXT,
+        model TEXT, input_tokens INTEGER, output_tokens INTEGER, latency_ms INTEGER);
+        INSERT INTO messages (role, content, channel, created_at) VALUES ('user', 'hi', 'web', '2026-10-30');""")
+    conn.commit()
+    conn.close()
+    s = Store(db)
+    assert s.recent()[0]["hidden"] == 0 and len(s.for_prompt()) == 1
+    s.hide_all()
+    assert s.for_prompt() == [] and len(s.recent()) == 1

@@ -213,6 +213,18 @@ class MemoryStore:
                     changed = True
         return gone
 
+    def derived_not_sensitive(self, mem_id: str) -> list[str]:
+        """Active non-sensitive memories derived from this one, directly or through others (partly is enough:
+        they may restate it). The memory page asks before making these sensitive too; nothing changes here."""
+        self._require(mem_id, "active")
+        found, frontier = [], {mem_id}
+        while frontier:
+            kids = [m for m in self.active(include_sensitive=True)
+                    if m.id not in found and m.id != mem_id and frontier & set(m.derived_from)]
+            frontier = {m.id for m in kids}
+            found += [m.id for m in kids]
+        return [i for i in found if not self.get(i).sensitive]
+
     def confirm(self, mem_id: str, *, actor: str = "user") -> Memory:
         """He confirmed an inferred memory: it becomes stated, at full confidence. A logged update, so undoable."""
         old = self._require(mem_id, "active")

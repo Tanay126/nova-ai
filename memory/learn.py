@@ -35,6 +35,7 @@ MAX_CONTEXT_MEMORIES = 60  # newest non-sensitive memories shown when there's no
 class LearnResult:
     applied: list[str] = field(default_factory=list)  # "add <id>", "forget <id>,<id>", ...
     skipped: list[str] = field(default_factory=list)  # why an op was refused; never memory text
+    sensitive_added: bool = False  # a sensitive memory was stored: hide its turn from later prompts
 
 
 def _norm(text: str) -> str:
@@ -58,6 +59,7 @@ class MemoryKeeper:
         self.llm = llm  # background model, JSON mode, temperature 0
         self.recaller = recaller  # chat recall, and which memories the extractor sees
         self.lock = asyncio.Lock()
+        self.pending: asyncio.Future | None = None  # the last turn's learning; the next turn waits for it
 
     async def learn(self, user_text: str, reply: str, message_id: int | None = None) -> LearnResult:
         async with self.lock:
@@ -102,6 +104,7 @@ class MemoryKeeper:
                 res.applied.append(done)
                 if op.get("op") == "add":
                     new_refs[f"n{i}"] = done.split()[1]
+                    res.sensitive_added |= self.store.get(done.split()[1]).sensitive
         return res
 
     def _apply_one(self, op: dict, refs: dict, new_refs: dict, user_text: str, message_id: int | None) -> str:

@@ -3,6 +3,9 @@
 One thread for every channel (see DECISIONS.md), so a chat started on the
 web can continue on Telegram. Each assistant message keeps its trace id,
 provider, token counts and latency for debugging and cost tracking later.
+
+A hidden message stays in the database and /history but is never put in a
+prompt again: it held text that is now sensitive (see DECISIONS.md).
 """
 import sqlite3
 from datetime import datetime, timezone
@@ -20,9 +23,12 @@ CREATE TABLE IF NOT EXISTS messages (
     model         TEXT,
     input_tokens  INTEGER,
     output_tokens INTEGER,
-    latency_ms    INTEGER
+    latency_ms    INTEGER,
+    hidden        INTEGER NOT NULL DEFAULT 0   -- 1: kept locally, never sent to a model again
 );
 """
+# Columns added after the first release; created on older databases at startup.
+LATER_COLUMNS = {"hidden": "INTEGER NOT NULL DEFAULT 0"}
 
 
 class Store:
@@ -32,6 +38,10 @@ class Store:
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        have = {r["name"] for r in self.conn.execute("PRAGMA table_info(messages)")}
+        for col, ddl in LATER_COLUMNS.items():
+            if col not in have:
+                self.conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {ddl}")
 
     def add(self, role: str, content: str, channel: str, **meta) -> int:
         cols = {"role": role, "content": content, "channel": channel,
@@ -41,11 +51,27 @@ class Store:
             return self.conn.execute(sql, list(cols.values())).lastrowid
 
     def recent(self, limit: int = 20) -> list[dict]:
-        """The last `limit` messages, oldest first."""
+        """The last `limit` messages, oldest first, hidden ones included (for /history)."""
         rows = self.conn.execute(
             "SELECT * FROM (SELECT * FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id", (limit,)
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def for_prompt(self, limit: int = 20) -> list[dict]:
+        """The last `limit` messages that may go in a prompt, oldest first. Hidden ones are skipped."""
+        rows = self.conn.execute(
+            "SELECT * FROM (SELECT * FROM messages WHERE hidden = 0 ORDER BY id DESC LIMIT ?) ORDER BY id", (limit,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def hide(self, ids: list[int]) -> None:
+        with self.conn:
+            self.conn.executemany("UPDATE messages SET hidden = 1 WHERE id = ?", [(i,) for i in ids])
+
+    def hide_all(self) -> int:
+        """Hide every message saved so far. Returns how many were newly hidden."""
+        with self.conn:
+            return self.conn.execute("UPDATE messages SET hidden = 1 WHERE hidden = 0").rowcount
 
     def close(self) -> None:
         self.conn.close()

@@ -21,7 +21,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.config import local_ui_enabled
-from app.deps import get_memory
+from app.deps import get_memory, get_store
+from app.store import Store
 from memory.learn import MemoryKeeper
 from memory.store import PURGE_AFTER_DAYS, Memory, MemoryStore, MemoryStoreError
 
@@ -97,6 +98,8 @@ class EditIn(BaseModel):
 class SensitiveIn(BaseModel):
     sensitive: bool
     confirm_gateway: bool = False  # he agreed his text will go to the gateway (only when turning it off)
+    expect_derived: list[str] = []  # making it sensitive: the derived memories the preview showed
+    include_derived: bool = False  # ...and he chose to make those sensitive too
 
 
 class ForgetIn(BaseModel):
@@ -171,12 +174,36 @@ def confirm(mem_id: str, _: Empty, mem: MemoryStore = Depends(get_mem)) -> dict:
         raise _fail(e) from None
 
 
-@api.post("/memories/{mem_id}/sensitive")
-def set_sensitive(mem_id: str, body: SensitiveIn, mem: MemoryStore = Depends(get_mem)) -> dict:
+@api.post("/memories/{mem_id}/sensitive-preview")
+def sensitive_preview(mem_id: str, _: Empty, mem: MemoryStore = Depends(get_mem)) -> dict:
+    """Memories derived from this one that would stay non-sensitive unless he says otherwise. Changes nothing."""
     try:
-        return _view(mem.set_sensitive(mem_id, body.sensitive, actor="user", confirm_gateway=body.confirm_gateway))
+        ids = mem.derived_not_sensitive(mem_id)
     except MemoryStoreError as e:
         raise _fail(e) from None
+    return {"derived": [{"id": i, "label": _label(mem.get(i))} for i in ids]}
+
+
+@api.post("/memories/{mem_id}/sensitive")
+def set_sensitive(mem_id: str, body: SensitiveIn, mem: MemoryStore = Depends(get_mem),
+                  chat: Store = Depends(get_store)) -> dict:
+    """Making it sensitive also hides every message saved so far from future prompts, and changes derived
+    memories only if he chose to (and only the ones he was shown)."""
+    try:
+        also = []
+        if body.sensitive:
+            derived = mem.derived_not_sensitive(mem_id)
+            if sorted(derived) != sorted(body.expect_derived):
+                raise HTTPException(409, "The memories derived from this one changed since you looked. "
+                                         "Review it again.")
+            also = derived if body.include_derived else []
+        new = mem.set_sensitive(mem_id, body.sensitive, actor="user", confirm_gateway=body.confirm_gateway)
+        for d in also:
+            mem.set_sensitive(d, True, actor="user")
+    except MemoryStoreError as e:
+        raise _fail(e) from None
+    hidden = chat.hide_all() if body.sensitive else 0
+    return _view(new) | {"also_made_sensitive": also, "messages_hidden": hidden}
 
 
 @api.post("/memories/{mem_id}/forget-preview")

@@ -41,11 +41,15 @@ class TurnResult:
     forgot: int = 0  # memories removed by this turn's forget request
 
 
-async def _learn(memory: MemoryKeeper, text: str, reply: str, message_id: int) -> LearnResult:
+async def _learn(memory: MemoryKeeper, text: str, reply: str, message_id: int, store: Store,
+                 reply_id: int | None = None) -> LearnResult:
     with tracer().start_as_current_span("memory.learn") as span:
         res = await memory.learn(text, reply, message_id)
         # counts only: memory text never goes on a span
-        span.set_attributes({"nova.memory.applied": len(res.applied), "nova.memory.skipped": len(res.skipped)})
+        span.set_attributes({"nova.memory.applied": len(res.applied), "nova.memory.skipped": len(res.skipped),
+                             "nova.memory.sensitive_added": res.sensitive_added})
+    if res.sensitive_added:  # what he typed this turn (and the reply to it) never goes in a prompt again
+        store.hide([message_id] + ([reply_id] if reply_id else []))
     if memory.recaller and res.applied:  # embed what was just learned now, not before the next reply
         with tracer().start_as_current_span("memory.embed") as span:
             try:
@@ -77,13 +81,16 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
         trace_id = current_trace_id()
         turn.set_attributes({"nova.channel": msg.channel, "nova.input_chars": len(msg.text)})
 
-        history = store.recent(MAX_TURNS)
+        # The last turn's learning may hide that turn (it stored something sensitive), so wait for it first.
+        if memory and memory.pending and not memory.pending.done():
+            await asyncio.wait({memory.pending})
+        history = store.for_prompt(MAX_TURNS)
         user_msg_id = store.add("user", msg.text, msg.channel, trace_id=trace_id)
 
         # A forget runs before the reply, so the reply can confirm what actually went (and recall can't bring it back).
         learned, note = None, None
         if memory and FORGET_REQUEST.search(msg.text):
-            learned = await _learn(memory, msg.text, "(not replied yet)", user_msg_id)
+            learned = await _learn(memory, msg.text, "(not replied yet)", user_msg_id, store)
             note, forgot = forget_note(memory, learned)
         else:
             forgot = 0
@@ -122,14 +129,19 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
                 "nova.latency_ms": latency_ms, "nova.output_chars": len(reply.text),
             })
 
-        store.add("assistant", reply.text, msg.channel, trace_id=trace_id, provider=reply.provider,
-                  model=reply.model, input_tokens=reply.input_tokens,
-                  output_tokens=reply.output_tokens, latency_ms=latency_ms)
-        if learned is not None:  # already learned before the reply
+        reply_id = store.add("assistant", reply.text, msg.channel, trace_id=trace_id, provider=reply.provider,
+                             model=reply.model, input_tokens=reply.input_tokens,
+                             output_tokens=reply.output_tokens, latency_ms=latency_ms)
+        if learned is not None:  # learned before the reply existed, so hide the reply here if needed
+            if learned.sensitive_added:
+                store.hide([reply_id])
             task = asyncio.get_running_loop().create_future()
             task.set_result(learned)
         else:
-            task = asyncio.create_task(_learn(memory, msg.text, reply.text, user_msg_id)) if memory else None
+            task = asyncio.create_task(_learn(memory, msg.text, reply.text, user_msg_id, store, reply_id)) \
+                if memory else None
+        if memory:
+            memory.pending = task
         return TurnResult(reply.text, reply.provider, reply.model,
                           reply.input_tokens, reply.output_tokens, latency_ms, trace_id, task, recall_ms,
                           [(r.why, r.memory.content) for r in recalled.items] if recalled else [], forgot)

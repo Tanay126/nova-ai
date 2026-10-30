@@ -46,6 +46,9 @@
   .change .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .change .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
   .why { color: var(--muted); font-size: 12px; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; max-width: 520px; }
+  dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  dialog ul { padding-left: 18px; }
   #status { color: var(--error); min-height: 1.5em; margin-top: 10px; }
   .empty { color: var(--muted); }
 </style>
@@ -57,6 +60,17 @@
 <h2>Recent changes</h2>
 <p class="why">Anything from the last 7 days can be undone unless a later change depends on it.</p>
 <section id="changes"></section>
+<dialog id="derived-dialog">
+  <p><strong>Make this memory sensitive?</strong> It and its earlier versions get encrypted, its vector is deleted,
+  it is held back from chat, and the conversation so far is no longer sent to the model.</p>
+  <p>These memories were concluded from it and may restate it. They stay as they are unless you choose otherwise:</p>
+  <ul id="derived-list"></ul>
+  <div class="actions">
+    <button class="primary" value="all">Make all of these sensitive</button>
+    <button value="one">Only this memory</button>
+    <button value="cancel">Cancel</button>
+  </div>
+</dialog>
 <script>
 // Sensitive text is fetched one memory at a time, only on click, and kept only in the page (never stored).
 const NAMES = {profile: 'About you', preference: 'Preferences', person: 'People', commitment: 'Commitments',
@@ -126,9 +140,17 @@ function card(m) {
                    + 'and it can appear in chat prompts sent to the gateway.')) return;
       await api(`/memories/${m.id}/sensitive`, {sensitive: false, confirm_gateway: true});
     } else {
-      if (!confirm('Make this memory sensitive?\n\nIt and its earlier versions get encrypted, its vector is deleted, '
-                   + 'and it is held back from chat.')) return;
-      await api(`/memories/${m.id}/sensitive`, {sensitive: true});
+      const p = await api(`/memories/${m.id}/sensitive-preview`);
+      const ids = p.derived.map(d => d.id);
+      let include = false;
+      if (ids.length) {
+        const choice = await askDerived(p.derived);
+        if (choice === 'cancel') return;
+        include = choice === 'all';
+      } else if (!confirm('Make this memory sensitive?\n\nIt and its earlier versions get encrypted, its vector is '
+                          + 'deleted, it is held back from chat, and the conversation so far is no longer sent to '
+                          + 'the model.')) return;
+      await api(`/memories/${m.id}/sensitive`, {sensitive: true, expect_derived: ids, include_derived: include});
     }
     await load();
   })}, m.held_back ? 'Make not sensitive' : 'Make sensitive'));
@@ -142,6 +164,17 @@ function card(m) {
     await load();
   })}, 'Delete'));
   return box;
+}
+
+function askDerived(derived) {
+  // Resolves 'all', 'one' or 'cancel'. Nothing else changes unless he picks 'all'.
+  const dlg = document.getElementById('derived-dialog');
+  document.getElementById('derived-list').replaceChildren(...derived.map(d => el('li', {}, d.label)));
+  return new Promise(resolve => {
+    for (const b of dlg.querySelectorAll('button')) b.onclick = () => { dlg.close(); resolve(b.value); };
+    dlg.oncancel = () => resolve('cancel');
+    dlg.showModal();
+  });
 }
 
 async function startEdit(m, box, text) {
