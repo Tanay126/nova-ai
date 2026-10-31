@@ -30,6 +30,7 @@ ANOTHER_REQUEST = re.compile(
     r"(?:\b(?:and|then|also|but|plus)|,)\s+(?:what|how|why|when|where|who|which|can|could|would|should|will|do|does|"
     r"is|are|tell|give|help|remind|make|find|show|let|add|plan|write|suggest|recommend)\b", re.I)
 LEARN_WAIT_S = 10.0  # how long a turn waits for earlier turns' learning before leaving those turns out
+MAX_LABELS = 4  # a forget reply names at most this many memories, then says "and N more"
 LABEL_WORDS = 8  # a forgotten memory is named by its first few words, enough to confirm without reciting it
 
 
@@ -88,15 +89,18 @@ def only_forget(text: str) -> bool:
 
 
 def forget_reply(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
-    """The whole reply to a message that is only a forget request, built in code: a count, labels for
-    non-sensitive memories, a number for sensitive ones, the undo sentence only when the page is on, no question."""
+    """The whole reply to a message that is only a forget request, built in code: a count, labels for up to
+    MAX_LABELS non-sensitive memories ("and N more" beyond), a number for sensitive ones, the undo sentence only
+    when the page is on, no question."""
     labels, private = _forgotten(memory, learned)
     n = len(labels) + private
     if not n:
         return "Nothing I remember matched that, so nothing was removed.", 0
     if labels:
-        extra = f"; plus {private} private one{'s' * (private > 1)}" if private else ""
-        line = f"Done, forgot {_memories(n)}: " + "; ".join(labels) + extra
+        more = len(labels) - MAX_LABELS
+        extra = (f"; and {more} more" if more > 0 else "") + \
+            (f"; plus {private} private one{'s' * (private > 1)}" if private else "")
+        line = f"Done, forgot {_memories(n)}: " + "; ".join(labels[:MAX_LABELS]) + extra
     else:
         line = f"Done, forgot {private} private memor{'y' if private == 1 else 'ies'}"
     undo = " You can undo this on the memory page for 7 days." if local_ui_enabled() else ""

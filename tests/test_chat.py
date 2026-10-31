@@ -229,6 +229,22 @@ def test_sensitive_only_forget_reply_never_contains_the_text(monkeypatch):
     assert "knee" not in text.lower() and "gym" not in text.lower()
 
 
+def test_forget_reply_names_at_most_four_then_counts_the_rest(monkeypatch):
+    from app.agent import forget_reply
+    from memory.learn import LearnResult
+    _page_on(monkeypatch)
+    mem, keeper, chat, log = _forget_setup([])
+    extra = [mem.add("episode", f"Day {i} of challenge week: went to the made-up Ironbark gym.",
+                     source="stated", actor="test") for i in range(1, 6)]
+    knee = next(m for m in mem.active(include_sensitive=True) if m.sensitive)
+    text, n = forget_reply(keeper, LearnResult(applied=["forget " + ",".join([m.id for m in extra] + [knee.id])]))
+    assert n == 6 and text.startswith("Done, forgot 6 memories: Day 1 of challenge week: went to the;")
+    assert [f"Day {i} of" in text for i in range(1, 6)] == [True] * 4 + [False]  # 4 named
+    assert "made-up" not in text and "Ironbark" not in text  # labels cut at 8 words
+    assert text.endswith("; and 1 more; plus 1 private one. You can undo this on the memory page for 7 days.")
+    assert "knee" not in text and "?" not in text
+
+
 @pytest.mark.parametrize("text, only", [
     ("forget my gym stuff", True), ("Forget that.", True), ("can you forget what I said about Sam?", True),
     ("please just forget the gym thing", True),
