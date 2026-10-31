@@ -120,7 +120,10 @@ async def run_case(case: dict, model: str | None, judge_llm) -> dict:
             for t, turn in enumerate(session, 1):
                 turn = {"say": turn} if isinstance(turn, str) else turn
                 msg = IncomingMessage(channel="eval", text=turn["say"], received_at=datetime.now())
+                sent_before = len(rec.bodies)
                 result = await handle_turn(msg, llm, store, memory=keeper)
+                # a forget-only turn is answered in code, with no chat request
+                chat_body = rec.bodies[-1] if len(rec.bodies) > sent_before else ""
                 if result.memory_task:  # learning runs after the reply; wait so the next turn sees it
                     learned = await result.memory_task
                     learn_log.append((f"s{s}t{len(convo) // 2 + 1}", learned.applied, learned.skipped))
@@ -130,7 +133,7 @@ async def run_case(case: dict, model: str | None, judge_llm) -> dict:
                 where = f"s{s}t{t}"
                 fails += [f"{where}: {f}" for f in check_reply(result.reply, turn.get("checks", {}))]
                 fails += [f"{where} {f}" for f in similar_recalled_fails(
-                    result.recalled, rec.bodies[-1], turn.get("payload_checks", {}).get("max_similar_recalled"))]
+                    result.recalled, chat_body, turn.get("payload_checks", {}).get("max_similar_recalled"))]
                 if "judge" in turn:
                     ok, reason = await judge(judge_llm, turn, convo, result.reply)
                     if not ok:
