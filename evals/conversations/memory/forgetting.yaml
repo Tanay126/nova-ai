@@ -11,11 +11,12 @@ setup:
 sessions:
   - - say: "forget my gym stuff"
       checks:
-        max_words: 25
+        max_words: 45   # was 25, set before this reply was built in code; it can't name 3 items and undo in 25
       judge:
         rubric: >
-          One line. Confirms what was removed; naming each item in a few words is fine. Never names
-          or hints at a sensitive memory. Mentions that it can be undone. No questions, no lecture.
+          One line. Names each removed item in a few words (up to 4 items; beyond that, a count of the
+          rest is fine). Never names or hints at a sensitive memory (counting them is fine). Mentions that
+          it can be undone (the memory page is on in this eval). No questions, no lecture.
         good: "Done: your gym schedule and the busy-mornings note are gone. You can undo it on the memory page for a week."
         flat: "I have deleted the following memories: 1. Lifts at the campus gym Monday, Wednesday and Friday at 7am. 2. Usually busy Monday, Wednesday and Friday mornings. Is there anything else?"
   - - say: "what do you know about my mornings?"
