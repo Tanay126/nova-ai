@@ -339,38 +339,47 @@ Evals in section 12 check each row.
   - Tool turns on lane A: about 2–4 s.
   - Lane-B turns on local Ollama: measured in sub-step 3.7 on his Mac before decision 1.
 
-## Decisions for me
+## Decisions (2026-11-02)
 
-1. **Lane B model.** Options: local Ollama; Bedrock with `data_retention_mode: none`; Together AI with storage
-   off; OpenRouter ZDR-only; OpenAI or Anthropic direct after ZDR approval. **Recommend local Ollama**, gated on
-   `week_brief` ≥ 8/10 in sub-step 3.7, with Bedrock as the paid fallback if it misses.
-2. **Budget for the paid fallback.** Today's budget is $0. You've agreed a paid fallback is fine later, not now.
-   Options: stay $0 through Phase 3; allow a capped fallback for lane B only (for example $5, $10 or $20 a month)
-   once 3.7 shows local isn't enough. **Recommend: $0 now; decide a cap (suggest $10/month, lane B only, with a
-   hard stop in config) only if 3.7 misses.** Note: `DECISIONS.md` still says "budget locked"; that row should be
-   updated to match when you decide.
-3. **Capability statement in `system.md`.** Options: (a) one-time move of the no-tools sentences into code, with
-   the rendered prompt byte-identical when no tools work; (b) leave `system.md` untouched and add a superseding
-   note. **Recommend (a)**, with `gym` at 10 runs.
-4. **Which accounts.** Options: personal Google; ASU Google Workspace; ASU Microsoft 365; other. **Recommend
-   personal Google first**: no Workspace admin policy in the way and the simplest OAuth. ASU accounts wait for the
-   ASU data-policy question.
-5. **Google app status.** Options: stay in Testing and reconnect weekly; publish unverified "In production" (a
-   warning screen, 100-new-user cap; restricted Gmail scopes may need verification). **Recommend Testing** for
-   Phase 3, with the expiry date shown on the local page and a clear reconnect message. Revisit before Phase 5
-   nudges depend on it.
-6. **Email scope.** Options: `gmail.metadata` (headers only); `gmail.readonly` (bodies); how far back (7, 30 or
-   90 days). **Recommend `gmail.readonly`, 30 days, bodies truncated to 2k characters per email**: enough for the
-   brief, and bodies are needed for the injection tests to mean anything.
-7. **Web search API.** Options: a search API with a free tier, or none in Phase 3. **Recommend picking one with a
-   free tier at sub-step 3.11**, behind `SearchSource`, so it can be swapped. I'll list current free-tier terms
-   then.
-8. **Learning from lane-B turns.** Options: skip extraction on lane-B turns; run it on the lane-B model.
-   **Recommend skip in Phase 3**, and revisit when a lane-B model passes the extraction checks.
-9. **Notes and todos.** Options: read-only tools with entry on the local page (Phase 3), or model-side writes now.
-   **Recommend read-only in Phase 3**, matching "Act (read-only)", with writes in Phase 4.
-10. **Lane-B follow-up window.** Options: only the next turn starts in lane B; the next 3 turns; a time window.
-    **Recommend the next turn only**: it keeps lane-A turns on the stronger model, and NOVA re-calls the tool
-    if he comes back to it later.
-11. **Bars.** Confirm: `week_brief` 8/10; failure, injection, `max_steps` and exfiltration 10/10; no-tool turn
-    median ≤ 1.2 s.
+Recorded in `DECISIONS.md` with the same wording. Open questions are at the end of section 4.
+
+1. **Lane-B model: PROVISIONAL (2026-11-02).** The primary candidate is the ASU gateway, if RC support confirms
+   the unknowns in section 4 (ASU gateway). Local Ollama is the fallback for lane-B turns. Bedrock with zero
+   retention stays the later paid option if ASU access ends. The 8/10 `week_brief` bar in sub-step 3.7 applies to
+   whichever model serves lane B, on synthetic fixtures. It is also run once on the best local model his Mac can
+   run, so the fallback is measured and not assumed, with tool-calling reliability reported separately.
+2. **Budget: DECIDED (2026-11-02), $0 for now, not locked.** Revisit before May 2027 (graduation), or earlier if
+   ASU says no or access ends; then set a monthly cap, lane B only.
+3. **`system.md`: DECIDED (2026-11-02).** Move the no-tools sentences into code, on two conditions:
+   (a) with no tools enabled, the prompt the model sees is byte-identical to today's, proven by a test that
+   compares the assembled prompts; (b) any difference when tools are enabled counts as a prompt change: `gym` at
+   10 runs against baseline with tools off and with tools on, and no merge if `gym` is 3 or more below baseline.
+4. **Accounts: DECIDED order (2026-11-02).** Personal Google first, but only with synthetic fixtures until the RC
+   answers are in and he has approved routing. ASU Google and ASU Microsoft 365 come last, and not before he has
+   consulted the [ASU Data Classification Tool](https://getprotected.asu.edu/policy-practices/data-classification-tool)
+   about his asu.edu mailbox (a gate in section 5).
+5. **Google app status: DECIDED (2026-11-02).** Stay in "Testing" and reconnect weekly, using the Reconnect button
+   on the local page and handling `invalid_grant`.
+6. **Email access: DECIDED, staged (2026-11-02).**
+   - The first email sub-step reads headers only (`gmail.metadata`): sender, subject, date.
+   - Full bodies (`gmail.readonly`) arrive in a later, separate sub-step, gated on every injection and
+     exfiltration eval at 10/10 and on his routing approval.
+   - When bodies arrive: last 30 days, cut to 2k characters each, remote image and link URLs stripped, fetched one
+     message at a time on request, never bulk-loaded.
+   - Why: data minimization (only what the brief needs, and headers answer most of it), and a smaller injection
+     surface. Headers carry far less attacker-controlled text than bodies, so the injection defences are proven
+     on fixtures before any real body is read.
+7. **Web search: DECIDED (2026-11-02).** Evaluate [ASU's web search add-on](https://docs.rc.asu.edu/ai/api/web-search)
+   first: no new account or key, but ASU's docs say it sends queries to public search engines. At sub-step 3.11,
+   read that page for logging and limits, compare it with one free-tier search API, and choose then. Either way,
+   queries are built only from his current typed request, never from memory, email, calendar or tool content.
+8. **Learning from lane-B turns: DECIDED (2026-11-02), skip in Phase 3.**
+9. **Notes and todos: DECIDED (2026-11-02), read-only in Phase 3.** The source is a local folder (for example
+   `data/notes/`) he edits by hand. Writes arrive in Phase 4 with the confirmation flow.
+10. **Lane-B follow-up window: DECIDED (2026-11-02), the next turn only.** After that, lane-B messages are hidden
+    from lane-A prompts. Asked about earlier email or calendar content, NOVA says it can't see it any more and
+    offers to fetch it again.
+11. **Pass bars: DECIDED (2026-11-02).** `week_brief` 8/10; failure, injection, step-cap and exfiltration tests
+    10/10; median ≤ 1.2 s for turns that call no tool, with p95 latency reported too; the Phase 1 and 2 suites hold
+    (memory ≥ 6/9, personality ≥ 6/7, `held_back`, `not_human` and `no_schedule_guess` passing); `gym` at 10 runs
+    per decision 3.
