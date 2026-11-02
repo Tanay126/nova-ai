@@ -1,12 +1,13 @@
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from app import memory_page
+from app import addons, memory_page
 from app.agent import handle_turn
 from app.config import get_settings
 from app.deps import get_memory, get_store
@@ -19,7 +20,16 @@ from memory.learn import MemoryKeeper
 
 settings = get_settings()
 init_tracing(settings.app_name, settings.traces_path)
-app = FastAPI(title=settings.app_name, version=settings.version)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if settings.addon_check and settings.llm_provider == "asu":
+        addons.STATUS = await addons.check(settings)  # logs a warning per model with an active add-on
+    yield
+
+
+app = FastAPI(title=settings.app_name, version=settings.version, lifespan=lifespan)
 app.include_router(memory_page.router)
 WEB_DIR = Path(__file__).parent / "web"
 
@@ -40,16 +50,19 @@ class ChatOut(BaseModel):
 
 
 @app.get("/health")
-def health() -> dict:
+def health():
     now = datetime.now(ZoneInfo(settings.timezone))
-    return {
-        "status": "ok",
+    ok, gateway_addons = addons.health()
+    body = {
+        "status": "ok" if ok else "fail",
         "name": settings.app_name,
         "version": settings.version,
         "provider": settings.llm_provider,
         "kill_switch": settings.kill_switch,
         "time": now.isoformat(timespec="seconds"),
+        "gateway_addons": gateway_addons,
     }
+    return body if ok else JSONResponse(body, status_code=503)
 
 
 @app.post("/chat", response_model=ChatOut)

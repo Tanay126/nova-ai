@@ -3,6 +3,7 @@ import os
 # Keep tests away from the real database and trace file. Must run before app imports.
 os.environ["DB_PATH"] = ":memory:"
 os.environ["TRACES_PATH"] = ""
+os.environ["ADDON_CHECK"] = "0"  # no startup call to the real gateway's /models from tests
 
 
 import pytest  # noqa: E402

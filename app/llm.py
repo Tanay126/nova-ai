@@ -14,6 +14,18 @@ import httpx
 from app.config import get_settings, thinking_off_problem
 
 
+# ASU gateway add-ons ("boons": web search, image generation, vision) run tools inside the gateway, and a
+# gateway-run web search writes its own query from a prompt that may hold memories. NOVA turns every add-on off on
+# every gateway request (chat, fallback, extractor, judge, embeddings). See docs.rc.asu.edu/ai/api/chat.
+ADDONS_HEADER = "x-obleth-boons"  # request: "off" disables add-ons; response: the add-ons that acted (metadata only)
+ADDONS_OFF = "off"
+
+
+def gateway_headers(api_key: str) -> dict:
+    """Headers for every gateway request. /health checks that the add-ons-off header is in here."""
+    return {"Authorization": f"Bearer {api_key}", ADDONS_HEADER: ADDONS_OFF}
+
+
 class LLMError(RuntimeError):
     """A model call failed. The message is safe to show in logs and the UI."""
 
@@ -32,7 +44,8 @@ class LLMReply:
     input_tokens: int = 0
     output_tokens: int = 0
     provider: str = ""
-    model: str = ""
+    model: str = ""  # the model that actually answered (after any fallback)
+    addons: str = ""  # gateway's x-obleth-boons response header: add-ons that acted on the request; never content
 
 
 class LLM(Protocol):
@@ -116,7 +129,7 @@ class OpenAICompatLLM:
             payload["tools"] = tools
         if self.format == "json":
             payload["response_format"] = {"type": "json_object"}
-        data = await _gateway_post(self, "/chat/completions", payload)
+        data, addons = await _gateway_post(self, "/chat/completions", payload)
         msg = (data.get("choices") or [{}])[0].get("message") or {}
         calls = []
         for i, c in enumerate(msg.get("tool_calls") or []):
@@ -136,6 +149,7 @@ class OpenAICompatLLM:
             output_tokens=usage.get("completion_tokens", 0),
             provider=self.provider,
             model=self.model,
+            addons=addons,
         )
 
 
@@ -154,17 +168,21 @@ class OpenAICompatEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        data = await _gateway_post(self, "/embeddings", {"model": self.model, "input": texts})
+        data, _ = await _gateway_post(self, "/embeddings", {"model": self.model, "input": texts})
         rows = sorted(data.get("data") or [], key=lambda d: d.get("index", 0))
         if len(rows) != len(texts):
             raise LLMError(f"The {self.provider} gateway returned {len(rows)} embeddings for {len(texts)} texts.")
         return [row["embedding"] for row in rows]
 
 
-async def _gateway_post(client_of: OpenAICompatLLM | OpenAICompatEmbedder, path: str, payload: dict) -> dict:
-    """POST to an OpenAI-compatible gateway and turn every failure into a readable LLMError."""
+async def _gateway_post(client_of: OpenAICompatLLM | OpenAICompatEmbedder, path: str,
+                        payload: dict) -> tuple[dict, str]:
+    """POST to an OpenAI-compatible gateway, with add-ons off, and turn every failure into a readable LLMError.
+
+    Returns the JSON body and the add-ons the gateway reports acting on the request ("" if none reported).
+    """
     c = client_of
-    headers = {"Authorization": f"Bearer {c._api_key}"}
+    headers = gateway_headers(c._api_key)
     try:
         async with httpx.AsyncClient(timeout=c.timeout_s, transport=c._transport) as client:
             r = await client.post(f"{c.base_url}{path}", json=payload, headers=headers)
@@ -181,7 +199,7 @@ async def _gateway_post(client_of: OpenAICompatLLM | OpenAICompatEmbedder, path:
         raise LLMError(f"The {c.provider} gateway is rate-limiting us. Try again shortly.")
     if r.status_code != 200:
         raise LLMError(f"The {c.provider} gateway returned HTTP {r.status_code}: {r.text[:200]}")
-    return r.json()
+    return r.json(), r.headers.get(ADDONS_HEADER, "")
 
 
 class FallbackLLM:

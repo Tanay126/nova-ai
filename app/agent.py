@@ -54,7 +54,9 @@ async def _learn(memory: MemoryKeeper, text: str, reply: str, message_id: int, s
         res = await memory.learn(text, reply, message_id)
         # counts only: memory text never goes on a span
         span.set_attributes({"nova.memory.applied": len(res.applied), "nova.memory.skipped": len(res.skipped),
-                             "nova.memory.sensitive_added": res.sensitive_added})
+                             "nova.memory.sensitive_added": res.sensitive_added,
+                             "gen_ai.response.model": res.model or "none",
+                             "nova.gateway.addons": res.addons or "none"})
     if res.sensitive_added or res.removed:
         # Never in a prompt again: this turn (it holds sensitive text, or a forget request naming what went),
         # and for anything forgotten or deleted, the turns it was learned from (his message and NOVA's reply).
@@ -177,6 +179,8 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
             latency_ms = int((time.perf_counter() - start) * 1000)
             span.set_attributes({
                 "gen_ai.system": reply.provider, "gen_ai.request.model": reply.model,
+                # which model answered (after any fallback) and the add-ons the gateway says acted: metadata only
+                "gen_ai.response.model": reply.model, "nova.gateway.addons": reply.addons or "none",
                 "gen_ai.usage.input_tokens": reply.input_tokens,
                 "gen_ai.usage.output_tokens": reply.output_tokens,
                 "nova.latency_ms": latency_ms, "nova.output_chars": len(reply.text),

@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     llm_local_fallback: str = "ollama"  # last resort; empty disables
     # Where personal data (email, calendar, sensitive memories) may be sent. Enforced from Phase 2.
     llm_route_sensitive_to: str = "local"
+    # At startup, read active gateway add-ons from GET /v1/models (app/addons.py). Tests turn it off.
+    addon_check: bool = True
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
     llm_timeout_s: float = 60.0

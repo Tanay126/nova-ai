@@ -37,6 +37,8 @@ class LearnResult:
     skipped: list[str] = field(default_factory=list)  # why an op was refused; never memory text
     sensitive_added: bool = False  # a sensitive memory was stored: hide its turn from later prompts
     removed: list[str] = field(default_factory=list)  # ids forgotten or deleted: hide their source turns too
+    model: str = ""  # the extractor model that answered (after any fallback); metadata only
+    addons: str = ""  # add-ons the gateway reported acting on the extractor call; metadata only
 
 
 def _norm(text: str) -> str:
@@ -70,14 +72,18 @@ class MemoryKeeper:
             refs, prompt = self._prompt(user_text, reply, shown)
             try:
                 out = await self.llm.chat([{"role": "user", "content": prompt}])
+            except LLMError as e:
+                return LearnResult(skipped=[f"extractor failed: {e}"])
+            meta = {"model": getattr(out, "model", ""), "addons": getattr(out, "addons", "")}
+            try:
                 ops = json.loads(out.text)["ops"]
                 if not isinstance(ops, list):
                     raise TypeError
-            except LLMError as e:
-                return LearnResult(skipped=[f"extractor failed: {e}"])
             except (json.JSONDecodeError, KeyError, TypeError):
-                return LearnResult(skipped=["extractor gave unreadable output"])
-            return self.apply(ops, refs, user_text, message_id)
+                return LearnResult(skipped=["extractor gave unreadable output"], **meta)
+            res = self.apply(ops, refs, user_text, message_id)
+            res.model, res.addons = meta["model"], meta["addons"]
+            return res
 
     def _prompt(self, user_text: str, reply: str, shown: list | None = None) -> tuple[dict[str, str], str]:
         if shown is None:
