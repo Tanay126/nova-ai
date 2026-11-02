@@ -90,6 +90,11 @@ prompt before merging. It's the case most sensitive to the one-pick rule (a scop
       deadlines, low_day, no_calendar, thanks 5/5. `app/prompts/system.md` unchanged since 70f5269.
 
 ## Phase 3: Act (read-only)
+Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisional until RC support answers).
+- [x] 3.0 Gateway add-ons off (2026-11-02): `x-obleth-boons: off` on every gateway request; serving model and add-on
+      metadata on spans; startup check and `/health` gate. Personality 7/8.
+- [ ] **Due 2027-02-15: durable provider decision (paid with a cap, or local)**, three months before the May 2027
+      graduation, or sooner if RC says ASU access ends earlier. Revisits the $0 budget (DECISIONS.md, decision 2).
 - [ ] Notes and todos, calendar read, web search, email read
 - [ ] Done when: it answers "what's my week look like" accurately and tool failures are handled gracefully
 

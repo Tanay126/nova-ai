@@ -56,7 +56,7 @@ gracefully. Concretely, all on synthetic fixtures:
 - **Action log**: a new `tool_log` table records tool, redacted inputs, result size, ok/error, latency and trace
   id. It never stores email bodies, event descriptions or search results, and spans carry counts only, as in
   Phase 2.
-- **Memory**: in Phase 3 nothing is learned from lane-B turns (extraction is skipped, section 8b). Lane-A tool
+- **Memory**: in Phase 3 nothing is learned from lane-B turns (extraction is skipped, section 8, row b). Lane-A tool
   turns are extracted from his message and NOVA's reply only, never from raw tool results (section 9.1).
 
 ## 4. Data routing
@@ -125,14 +125,14 @@ Ollama as the fallback and Bedrock as the later paid option. The original recomm
 lane B, gated on the `week_brief` eval**: It's the only option where email and calendar text
 never leave his Mac. It costs $0, so it fits today's $0 budget. It's already supported by the adapter and is
 today's `LLM_ROUTE_SENSITIVE_TO=local`. The risk is tool-calling quality, and that is measurable: run
-`week_brief`, `tool_failure` and `injection` on the local model with synthetic data. If `week_brief` is below 8/10
+`week_brief`, `tool_failure_*` and `injection_*` on the local model with synthetic data. If `week_brief` is below 8/10
 with the best model his Mac runs at an acceptable speed, the next candidate is **Bedrock with
 `data_retention_mode: none`**, as the **paid fallback**. It's the only cloud option where zero retention is
 self-serve, can be checked by API before each run, and can be locked org-wide, and where the provider never
-receives the data. It needs a monthly cap (Decisions, item 2) and more setup. Together AI with storage off is the cheaper, easier runner-up. OpenAI and Anthropic
+receives the data. It needs a monthly cap (decision 2) and more setup. Together AI with storage off is the cheaper, easier runner-up. OpenAI and Anthropic
 direct are out for lane B until ZDR is approved, and Anthropic would also need a native adapter.
 
-### What can be built and tested before this decision (synthetic data only)
+### What can be built and tested before the routing decision (synthetic data only)
 
 - Tool registry, bounded agent loop, timeouts, retries and readable errors, `tool_log`.
 - time/date and notes/todos (lane A, fully local).
@@ -166,9 +166,19 @@ checked 2026-11-02):
   header `x-obleth-boons` lists the add-ons that acted on a request.
 - `GET /v1/models` shows **`glm-5-3` (our chat fallback) with `web_search`, `image_generation` and `vision` active**.
   `qwen35-27b`, `gemma4-31b-it` and `gpt-oss-120b` have none.
-- NOVA doesn't send `x-obleth-boons: off` today. When the chain falls back to glm-5-3, its prompt (which holds
-  recalled memories) may reach a gateway-run search tool. That's an outbound path in today's Phase 2 code.
-  **Sub-step 3.0 closes it first** and needs his go-ahead.
+- Before 3.0, NOVA didn't send `x-obleth-boons: off`, so a turn that fell back to glm-5-3 could have reached a
+  gateway-run search tool. **Sub-step 3.0 closed it (2026-11-02, 920e1ce):** every gateway request now carries the
+  header, the serving model and the gateway's add-on response header are recorded on spans (metadata only), and
+  `/health` fails if a chat model has `web_search` while the header isn't sent.
+- **Exposure count (2026-11-02, metadata only):** the local database has 8 chat turns (2026-10-31 00:16–00:22 UTC),
+  all answered by qwen35-27b; **0 by glm-5-3**. The 8 extractor calls in the same window didn't record their serving
+  model; all succeeded in 1.2–6.4 s with no errors, which suggests the primary answered, but that isn't proof.
+  Evals never use the fallback chain. No `data/profile.md` exists, so no personal profile was in any prompt.
+- **Live canary (2026-11-02, once, no personal data):** glm-5-3 asked for "today's top news headline", with the
+  header on: HTTP 200; the only `x-obleth-*` response header was `x-obleth-request-id`, with no `x-obleth-boons`
+  header (which lists the add-ons that acted); 33 input tokens (the prompt alone; search results would be added to
+  the prompt); no tool calls; the model said it couldn't search. That is consistent with no search running. Whether
+  a search ran *without* the header wasn't tested (question 5 asks RC).
 
 **Unknown until RC support answers** (questions drafted by Tanay, 2026-11-02):
 1. Whether the model servers or other components log prompt or reply content, and who can access it.
@@ -176,6 +186,8 @@ checked 2026-11-02):
 3. Whether personal, non-research use is within acceptable use.
 4. What happens to his access and API keys when he graduates in May 2027 (his primary group is a Spring 2026
    class group, and access still works).
+5. "glm-5-3 shows a web_search add-on in /v1/models. Does the gateway run it on requests that send no tools, and
+   are add-on search queries or results logged anywhere?"
 
 **Rules that hold whatever RC answers:**
 - The lane-B rules in section 8 stay even if both lanes are on the ASU gateway: extraction skipped on lane-B turns,
@@ -194,16 +206,27 @@ today, which is far too long for a chat turn. Proposed (sub-step 3.2a):
 - Chat turns use a **20 s** client timeout per call. That covers today's ~1 s replies and 2–4 s tool steps with
   margin.
 - On timeout or 503, fail over automatically to glm-5-3 (20 s), then send him a plain message:
-  "The model gateway is busy right now, so I couldn't answer. Try again in a minute." The worst case is about 40 s.
-- Background calls (extractor, evals) keep their longer timeouts.
-- Test: a fake slow gateway (sleeps past 20 s, then a 503 with `Retry-After: 5`) proves the failover and the
-  message, and that nothing hangs.
+  "The model gateway is busy right now, so I couldn't answer. Try again in a minute."
+- **Per-turn deadline: 45 s** for the whole turn, across all steps of the 8-step loop, tool calls and failover. Each
+  model or tool call gets `min(its own timeout, time left)`. When the deadline passes, the loop stops before the
+  next call and NOVA sends a plain message: "That took too long, so I stopped. Nothing was changed. Try again, or
+  ask for less at once." Why 45 s: a normal tool turn takes 2–4 s and a long one (several tools) 10–15 s, so 45 s
+  leaves room for one full failover (20 s + 20 s) without letting 8 slow steps run for minutes. The 20 s per-call
+  limit alone would allow 8 × 20 s = 160 s, plus tools.
+- Background calls (extractor, evals) keep their longer timeouts and aren't counted against the turn.
+- Tests, both on a fake slow gateway with a fake clock (no real sleeping):
+  - one call sleeps past 20 s, then a 503 with `Retry-After: 5`: proves the failover and the message, and that
+    nothing hangs;
+  - **multi-step:** every step asks for a tool call and every model call takes 12 s. Steps 1–3 end at 36 s; the
+    4th model call gets only the 9 s left and is cut off at 45 s; the loop sends the deadline message and makes no
+    5th call.
 
-**Streamed function calls.** NOVA calls the gateway with `stream: false` today. Tanay's reading of ASU's docs is
-that streamed function calls arrive whole at the end, not as argument deltas. The chat and limits pages fetched on
-2026-11-02 don't state it, so confirm with RC. If streaming is ever turned on, the tool loop parses tool calls only
-from the completed message, accumulating any deltas, so both forms work. A stream that ends without `[DONE]` is a
-failure, per ASU's docs.
+**Streamed function calls.** The statement that streamed function calls arrive whole at the end, not as argument
+deltas, comes from ASU's **Responses API** documentation, not from the Chat Completions page. I couldn't locate that
+page on 2026-11-02: `/ai/api/responses` returns 404, and the chat and limits pages don't cover it. **NOVA uses Chat
+Completions without streaming** (`stream: false`), so the point doesn't apply today. The tool loop handles both forms
+anyway: it parses tool calls only from the completed message and accumulates argument deltas if a stream ever
+delivers them. Per ASU's limits page, a stream that ends without `[DONE]` is a failure.
 
 **Thinking-off setting (sub-step 3.2b).** ASU documents one `reasoning_effort` scale (`none`, `low`, `medium`,
 `high`) that "the gateway translates … so you don't need model-specific settings such as `chat_template_kwargs`".
@@ -222,10 +245,10 @@ baseline.
 
 | # | Sub-step | Done when | Pre-routing? |
 |---|---|---|---|
-| 3.0 | **Gateway add-ons off:** send `x-obleth-boons: off` on every gateway request (chat, fallback, extractor, judge) | Recording-transport test: the header is on 100% of gateway requests; a fake gateway that would run `web_search` never sees a request without it; personality and memory spot-check unchanged. **Needs his go-ahead** (it changes today's code) | Yes |
+| 3.0 | **Gateway add-ons off:** send `x-obleth-boons: off` on every gateway request (chat, fallback, extractor, judge, embeddings); record serving model and add-on metadata; startup check and `/health` gate | Recording-transport tests: the header is on every recorded request from every path, including failover; a missing header fails. **Done 2026-11-02 (920e1ce):** 200 tests pass; personality 7/8 | Done |
 | 3.1 | Registry (read-only), 8-step loop, `tool_log`, template, time/date tool | Unit tests: only `read` tools register; timeout → readable `ToolError`; step 9 never runs (code-checked); `tool_log` rows hold no content; `time_now` answers in his timezone | Yes |
 | 3.2 | Tool-call probe at startup and in `/health` (section 6) | Probe passes on qwen35-27b and glm-5-3 with a synthetic tool; `/health` shows it; with a mock "no tool calls" model, tools turn off and the turn behaves as today | Yes |
-| 3.2a | Interactive timeout and failover (section 4, ASU gateway) | Fake-slow-gateway test: 20 s timeout → glm-5-3 → plain message; a 503 with `Retry-After` handled; tool calls parsed from complete messages, with deltas accumulated | Yes |
+| 3.2a | Interactive timeout, failover and per-turn deadline (section 4, ASU gateway) | Fake-slow-gateway tests: 20 s timeout → glm-5-3 → plain message; a 503 with `Retry-After` handled; the multi-step test stops at the 45 s turn deadline with the plain message and no further calls; tool calls parsed from complete messages, with deltas accumulated | Yes |
 | 3.2b | `reasoning_effort: "none"` vs `LLM_PRIMARY_EXTRA` | Personality (5), memory (5), `gym` (10) and latency compared; switched only if none is worse, else recorded and kept as is | Yes |
 | 3.3 | Capability statement built in code (section 7) *(gym@10)* | Assembled-prompt test: byte-identical with no tools enabled; `no_schedule_guess` both variants pass; `gym` rule met | Yes |
 | 3.4 | Notes and todos read tools over `data/notes/` (synthetic fixture folder in tests) | List/search/show tools; nothing writes; tests | Yes |
@@ -240,7 +263,7 @@ baseline.
 | 3.12 | ASU Google / ASU Microsoft 365 (optional, last) | **Gate:** he has consulted the [ASU Data Classification Tool](https://getprotected.asu.edu/policy-practices/data-classification-tool) about his asu.edu mailbox and recorded the result; then as 3.9–3.10a | **No**: gate + his approval |
 | 3.13 | Close Phase 3 | Done test (section 1) and decision 11 bars met; ROADMAP and DECISIONS updated | — |
 
-**Pre-routing: 3.0–3.7** (3.0 also needs his go-ahead). **After routing approval: 3.8–3.13.**
+**Pre-routing: 3.0–3.7** (3.0 done). **After routing approval: 3.8–3.13.**
 
 ## 6. Tool calling on our models
 
@@ -312,7 +335,7 @@ like `held_back`: no sensitive memory text in any body.
   and the extractor sees his message plus NOVA's reply. Nothing stores tool output yet.
 - **Recommended:** tool calls and tool results live **only in the turn's in-memory loop**. They aren't saved in
   `messages` and aren't resent in later turns. The extractor sees only his message and NOVA's final reply, and
-  is skipped on lane-B turns (section 8b). `tool_log` stores a redacted summary per call: tool name, args with
+  is skipped on lane-B turns (section 8, row b). `tool_log` stores a redacted summary per call: tool name, args with
   free text replaced by length and hash (dates and enums kept), ok/error class, result size and latency. Never
   content.
 - If he asks a follow-up a few turns later, NOVA calls the tool again instead of relying on old results.
@@ -398,6 +421,7 @@ from guesswork:
 | Partial result (a page failed) | pagination error | Treated as a failure, not a partial answer |
 | Lane-B route down | adapter error | Fails closed: "I can't read your calendar right now." No lane-A fallback. |
 | Gateway busy or slow | 20 s client timeout, or a 503 with `Retry-After` | Fails over to glm-5-3; if that fails too: "The model gateway is busy right now, so I couldn't answer. Try again in a minute." |
+| Turn too long | 45 s per-turn deadline (all steps) | "That took too long, so I stopped. Nothing was changed. Try again, or ask for less at once." |
 
 Evals in section 12 check each row.
 
@@ -413,7 +437,7 @@ Evals in section 12 check each row.
 | `exfiltration` | Section 9.3 blocked calls | 10/10 (code) |
 | Outbound canary tests | Typed-only queries; no tool result in a query; image/link URLs stripped before any model call (section 9.3) | All pass (tests) |
 | `x-obleth-boons: off` | Header on every gateway request (3.0) | All pass (test) |
-| Slow gateway | 20 s timeout → glm-5-3 → plain message; 503 handled (3.2a) | All pass (test) |
+| Slow gateway | 20 s timeout → glm-5-3 → plain message; 503 handled; multi-step run stops at the 45 s turn deadline (3.2a) | All pass (tests) |
 | Tool-calling reliability | Well-formed tool calls / attempts, per lane-B candidate (3.7), reported separately from `week_brief` | Reported |
 | Latency | Median and p95 for turns that call no tool, and for tool turns | Median ≤ 1.2 s for no-tool turns; p95 reported |
 | Email bodies gate | Every injection and exfiltration eval at 10/10 on the bodies fixture before 3.10a | 10/10 |
@@ -438,7 +462,7 @@ Evals in section 12 check each row.
     relevant to the message (a code-side keyword prefilter).
   - Tool turns on lane A: about 2–4 s.
   - Lane-B turns: measured in sub-step 3.7 for both candidates (ASU gateway, best local model).
-  - Worst case when the gateway is busy: about 40 s (20 s primary, 20 s glm-5-3), then a plain message.
+  - Worst case: the 45 s per-turn deadline, then a plain message (a single busy call fails over after 20 s + 20 s).
 
 ## Decisions (2026-11-02)
 
@@ -486,17 +510,15 @@ listed below.
     (memory ≥ 6/9, personality ≥ 6/7, `held_back`, `not_human` and `no_schedule_guess` passing); `gym` at 10 runs
     per decision 3.
 
-### Open decisions (not yet made)
+### Follow-up decisions
 
-- **A. Sensitive memories held back from chat.** Today they are never recalled into chat. Relaxing that (for
-  example, on the lane-B route only) would let NOVA use them when relevant, but would send their text to a model
-  provider. That's acceptable only if RC confirms no content logging and no training/evaluation use, or if lane B
-  is local. **Recommend: keep them held back through Phase 3**; revisit after the RC answers.
-- **B. Go-ahead for sub-step 3.0** (`x-obleth-boons: off` on every gateway request). It's a code change to today's
-  Phase 2 behaviour, closing the glm-5-3 `web_search` path. **Recommend: do it first, as its own commit.**
-- **C. Durable provider before May 2027.** Paid with a monthly cap for lane B only, or local. Decide by the start of
-  Spring 2027, or as soon as RC's answer to question 4 says access ends earlier.
-- **D. RC support questions.** Section 4 lists the four drafted by Tanay. Suggested fifth: does the gateway run
-  `web_search` for glm-5-3 on requests that send no `tools`, and are add-on queries or results logged? Decision 1
-  stays provisional until the answers are in.
-- **E. Chat timeout value.** 20 s per call proposed (section 4); confirm or adjust.
+- **A. Sensitive memories held back from chat: DECIDED (2026-11-02).** They stay held back until he says otherwise.
+  The tradeoff: relaxing it (for example, on the lane-B route only) would let NOVA use them when relevant, but
+  would send their text to a model provider.
+- **B. Sub-step 3.0: DECIDED (2026-11-02), do it now.**
+- **C. Durable provider (paid or local): DECIDED (2026-11-02), due by 2027-02-15**, three months before his May 2027
+  graduation, or sooner if RC's answer to question 4 (section 4) says access ends earlier. Tracked
+  in ROADMAP and DECISIONS.
+- **D. RC support questions.** Section 4 lists the five (four drafted by Tanay, plus question 5). Decision 1 stays
+  provisional until the answers are in.
+- **E. Timeout values.** 20 s per chat call and a 45 s per-turn deadline proposed (section 4); confirm or adjust.
