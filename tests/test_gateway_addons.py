@@ -48,7 +48,8 @@ class Gateway:
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else {}
         model = body.get("model")
-        self.requests.append({"path": request.url.path, "model": model, "headers": dict(request.headers)})
+        self.requests.append({"path": request.url.path, "model": model, "headers": dict(request.headers),
+                              "content": request.content})
         headers = {ADDONS_HEADER: self.addons_reported[model]} if model in self.addons_reported else {}
         if model in self.fail_models:
             return httpx.Response(500, text="model server error")

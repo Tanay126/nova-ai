@@ -70,6 +70,9 @@ class Settings(BaseSettings):
 
     # Safety
     kill_switch: bool = False  # pauses proactive activity and all write tools
+    # Tools in chat (Phase 3). Off by default until sub-step 3.3 builds the capability statement in code: system.md
+    # still says "You have no tools in this chat yet", and with this off a turn is byte-identical to before.
+    nova_tools: bool = False
     # The memory page (/memory) and its routes. Off unless NOVA_LOCAL_UI=1; never on inside a container.
     nova_local_ui: bool = False
 

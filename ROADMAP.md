@@ -93,6 +93,9 @@ prompt before merging. It's the case most sensitive to the one-pick rule (a scop
 Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisional until RC support answers).
 - [x] 3.0 Gateway add-ons off (2026-11-02): `x-obleth-boons: off` on every gateway request; serving model and add-on
       metadata on spans; startup check and `/health` gate. Personality 7/8.
+- [x] 3.1 Tool registry (read-only), 8-step loop, `tool_log` (redacted summaries), template, `time_now` (2026-11-02).
+      Tools disabled in chat by default (`NOVA_TOOLS=0`) until 3.3; golden-file test proves a tools-off turn is
+      byte-identical to before. 231 tests. memory 6/9 at 5 runs (contradiction 4/5, forgetting 5/5, held_back 5/5, inferred 4/5, restraint 5/5, unrelated_question 5/5; known issues recall 1/5, no_speculation_about_others 0/5, restriction_unprompted 0/5); personality 8/8 at 5 runs (companion_10_turn 3/5, then 6/10 at 10 runs as it moved by 2; deadlines 5/5, gym 5/5, low_day 4/5, no_calendar 5/5, no_schedule_guess 5/5, not_human 3/5, thanks 5/5).
 - [x] A/B control for glm-5-3's `web_search` add-on (2026-11-02): with no header it ran 3/3 on requests that send no
       tools (input tokens 33 → 1,184–1,987, dated news in replies); with `x-obleth-boons: off`, 0/3. RC ticket draft
       with request IDs in `docs/rc-ticket-draft.md` (not sent).
@@ -102,6 +105,7 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
   - 2026-10-30 (step 4, step 5, follow-ups): 5/5, 5/5, 5/5; at 10 runs 8/10 and 7/10 in prompt experiments
   - 2026-11-02 (Phase 2 close): 4/5
   - 2026-11-02 (after 3.0): 3/5
+  - 2026-11-02 (after 3.1, chat path unchanged with tools off): 3/5
 - [ ] **Due 2027-02-15: durable provider decision (paid with a cap, or local)**, three months before the May 2027
       graduation, or sooner if RC says ASU access ends earlier. Revisits the $0 budget (DECISIONS.md, decision 2).
 - [ ] Notes and todos, calendar read, web search, email read

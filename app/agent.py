@@ -1,7 +1,8 @@
 """The agent loop: one incoming message in, one reply out.
 
-Hand-written on purpose (see DECISIONS.md). Phase 1 is a single model call;
-tool calls get a bounded loop here in Phase 3. Every turn is one trace.
+Hand-written on purpose (see DECISIONS.md). With tools disabled (the default until sub-step 3.3) a turn is a
+single model call, byte-identical to before Phase 3; with NOVA_TOOLS=1 it runs the bounded tool loop in
+app/tool_loop.py. Every turn is one trace.
 """
 import asyncio
 import re
@@ -18,8 +19,11 @@ from app.context import MAX_TURNS, build_messages, format_memories
 from app.llm import LLM, LLMError
 from app.store import Store
 from app.telemetry import current_trace_id, tracer
+from app.tool_loop import run_loop
 from channels.base import IncomingMessage
 from memory.learn import LearnResult, MemoryKeeper
+from tools import enabled_tools
+from tools.registry import REGISTRY, ToolContext
 
 # "forget my gym stuff", "can you forget what I said about Sam"; not "I always forget my keys" or "don't forget".
 FORGET_REQUEST = re.compile(r"(^|[.!?]\s+|\b(please|pls|can you|could you|just)\s+)forget\b", re.I)
@@ -170,8 +174,21 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
 
         with tracer().start_as_current_span("llm.chat") as span:
             start = time.perf_counter()
+            names = enabled_tools()  # none unless NOVA_TOOLS=1; then the bounded loop, else exactly as before
             try:
-                reply = await llm.chat(messages)
+                if names:
+                    loop = await run_loop(llm, messages, REGISTRY, names, _tool_context(trace_id),
+                                          log=lambda step, o: store.log_tool(
+                                              trace_id=trace_id, step=step, tool=o.tool, args=o.args, ok=o.ok,
+                                              error=o.error, result_chars=o.result_chars,
+                                              latency_ms=o.latency_ms, attempts=o.attempts))
+                    reply = loop.reply
+                    span.set_attributes({"nova.tools.offered": len(names), "nova.tools.steps": loop.steps,
+                                         "nova.tools.calls": loop.tool_calls,
+                                         "nova.tools.stopped_at_limit": loop.stopped_at_limit,
+                                         "nova.tools.restarts": loop.restarts})
+                else:
+                    reply = await llm.chat(messages)
             except LLMError as e:  # the user message is kept; the caller shows the error
                 span.set_status(Status(StatusCode.ERROR, str(e)))
                 turn.set_status(Status(StatusCode.ERROR, "llm failed"))
@@ -228,6 +245,12 @@ def _done(learned: LearnResult) -> asyncio.Future:
     task = asyncio.get_running_loop().create_future()
     task.set_result(learned)
     return task
+
+
+def _tool_context(trace_id: str) -> ToolContext:
+    """What a tool may know: his timezone and a clock. Never the message text or memories."""
+    tz = get_settings().timezone
+    return ToolContext(timezone=tz, clock=lambda: datetime.now(ZoneInfo(tz)), trace_id=trace_id)
 
 
 def _local(t: datetime) -> datetime:

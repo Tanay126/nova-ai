@@ -7,6 +7,7 @@ provider, token counts and latency for debugging and cost tracking later.
 A hidden message stays in the database and /history but is never put in a
 prompt again: it held text that is now sensitive (see DECISIONS.md).
 """
+import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +28,24 @@ CREATE TABLE IF NOT EXISTS messages (
     hidden        INTEGER NOT NULL DEFAULT 0   -- 1: kept locally, never sent to a model again
 );
 """
+# One row per tool call (Phase 3). A redacted summary only: tool name, arguments with free text replaced by length
+# and keyed hash (dates, numbers and enums kept), ok or error class, result size and latency. Never the result.
+TOOL_LOG_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tool_log (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at    TEXT NOT NULL,
+    trace_id      TEXT,
+    step          INTEGER NOT NULL,
+    tool          TEXT NOT NULL,
+    args          TEXT NOT NULL,     -- redacted JSON (tools/registry.py, redact_args)
+    ok            INTEGER NOT NULL,
+    error         TEXT NOT NULL DEFAULT '',  -- error class, never a message or content
+    result_chars  INTEGER NOT NULL DEFAULT 0,
+    latency_ms    INTEGER NOT NULL DEFAULT 0,
+    attempts      INTEGER NOT NULL DEFAULT 1
+);
+"""
+TOOL_LOG_FIELDS = ("step", "tool", "args", "ok", "error", "result_chars", "latency_ms", "attempts")
 # Columns added after the first release; created on older databases at startup.
 LATER_COLUMNS = {"hidden": "INTEGER NOT NULL DEFAULT 0"}
 
@@ -38,6 +57,7 @@ class Store:
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        self.conn.executescript(TOOL_LOG_SCHEMA)
         have = {r["name"] for r in self.conn.execute("PRAGMA table_info(messages)")}
         for col, ddl in LATER_COLUMNS.items():
             if col not in have:
@@ -82,6 +102,21 @@ class Store:
         """Hide every message saved so far. Returns how many were newly hidden."""
         with self.conn:
             return self.conn.execute("UPDATE messages SET hidden = 1 WHERE hidden = 0").rowcount
+
+    def log_tool(self, *, trace_id: str, step: int, tool: str, args: dict, ok: bool, error: str = "",
+                 result_chars: int = 0, latency_ms: int = 0, attempts: int = 1) -> int:
+        """Record one tool call's redacted summary. There is deliberately no parameter for the result."""
+        row = {"created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "trace_id": trace_id,
+               "step": step, "tool": tool, "args": json.dumps(args, sort_keys=True), "ok": int(ok), "error": error,
+               "result_chars": result_chars, "latency_ms": latency_ms, "attempts": attempts}
+        sql = f"INSERT INTO tool_log ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})"
+        with self.conn:
+            return self.conn.execute(sql, list(row.values())).lastrowid
+
+    def tool_log(self, limit: int = 50) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM (SELECT * FROM tool_log ORDER BY id DESC LIMIT ?) ORDER BY id", (limit,)).fetchall()
+        return [dict(r) for r in rows]
 
     def close(self) -> None:
         self.conn.close()

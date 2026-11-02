@@ -265,7 +265,7 @@ baseline.
 | # | Sub-step | Done when | Pre-routing? |
 |---|---|---|---|
 | 3.0 | **Gateway add-ons off:** send `x-obleth-boons: off` on every gateway request (chat, fallback, extractor, judge, embeddings); record serving model and add-on metadata; startup check and `/health` gate | Recording-transport tests: the header is on every recorded request from every path, including failover; a missing header fails. **Done 2026-11-02 (920e1ce):** 200 tests pass; personality 7/8 | Done |
-| 3.1 | Registry (read-only), 8-step loop, `tool_log`, template, time/date tool. **All tools disabled in chat by default (`NOVA_TOOLS=0`)**; chat behaviour and the assembled prompt unchanged (section 3) | Golden-file test: with tools disabled, assembled prompt and request body byte-identical to before 3.1; only `read` tools register; timeout → readable `ToolError`; step 9 never runs (code-checked); `tool_log` rows hold no content; `time_now` answers in his timezone | Yes |
+| 3.1 | Registry (read-only), 8-step loop, `tool_log`, template, time/date tool. **All tools disabled in chat by default (`NOVA_TOOLS=0`)**; chat behaviour and the assembled prompt unchanged (section 3) | Golden-file test: with tools disabled, assembled prompt and request body byte-identical to before 3.1; only `read` tools register; timeout → readable `ToolError`; step 9 never runs (code-checked); `tool_log` rows hold no content; `time_now` answers in his timezone. **Done 2026-11-02:** 231 tests pass; tools off by default; memory 6/9 at 5 runs (contradiction 4/5, forgetting 5/5, held_back 5/5, inferred 4/5, restraint 5/5, unrelated_question 5/5; known issues recall 1/5, no_speculation_about_others 0/5, restriction_unprompted 0/5); personality 8/8 at 5 runs (companion_10_turn 3/5, then 6/10 at 10 runs as it moved by 2; deadlines 5/5, gym 5/5, low_day 4/5, no_calendar 5/5, no_schedule_guess 5/5, not_human 3/5, thanks 5/5); `system.md` 0 changed lines | Done |
 | 3.2 | Tool-call probe at startup and in `/health` (section 6) | Probe passes on qwen35-27b and glm-5-3 with a synthetic tool; `/health` shows it; with a mock "no tool calls" model, tools turn off and the turn behaves as today | Yes |
 | 3.2a | Interactive timeout, failover and per-turn deadline (section 4, ASU gateway) | Fake-slow-gateway tests: 20 s timeout → glm-5-3 → plain message; a 503 with `Retry-After` handled; the multi-step test stops at the 45 s turn deadline with the plain message and no further calls; tool calls parsed from complete messages, with deltas accumulated | Yes |
 | 3.2b | `reasoning_effort: "none"` vs `LLM_PRIMARY_EXTRA` | Personality (5), memory (5), `gym` (10) and latency compared; switched only if none is worse, else recorded and kept as is | Yes |
@@ -282,7 +282,7 @@ baseline.
 | 3.12 | ASU Google / ASU Microsoft 365 (optional, last) | **Gate:** he has consulted the [ASU Data Classification Tool](https://getprotected.asu.edu/policy-practices/data-classification-tool) about his asu.edu mailbox and recorded the result; then as 3.9–3.10a | **No**: gate + his approval |
 | 3.13 | Close Phase 3 | Done test (section 1) and decision 11 bars met; ROADMAP and DECISIONS updated | — |
 
-**Pre-routing: 3.0–3.7** (3.0 done). **After routing approval: 3.8–3.13.**
+**Pre-routing: 3.0–3.7** (3.0 and 3.1 done). **After routing approval: 3.8–3.13.**
 
 ## 6. Tool calling on our models
 
