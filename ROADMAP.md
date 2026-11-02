@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-**Current focus:** Phase 2 (Remember). Steps 1-5 (store, memory evals, learning, recall, memory page) done; next: the reply-side memory failures (see known issues), then close Phase 2. Phase 1 closed 2026-10-28.
+**Current focus:** Phase 2 (Remember). Steps 1-5 (store, memory evals, learning, recall, memory page) done; next: short memory labels so `forgetting` passes, then close Phase 2 with the other reply-side failures listed as known issues. Phase 1 closed 2026-10-28.
 
 **Every phase:** the Phase 1 personality evals are regression tests. Run them before closing any later phase
 (`uv run python -m evals.run --repeat 5 --model qwen35-27b --judge gpt-oss-120b`). A phase isn't done if they
@@ -42,19 +42,23 @@ prompt before merging. It's the case most sensitive to the one-pick rule (a scop
       cosine >= 0.45 and >= 80% of the best match); 12 in all. Vectors tagged with their model and re-embedded when
       it changes. The extractor sees the 30 most similar memories plus the newest 10.
 - Known issues after step 4 (prompt as of 70f5269; a scoped-rules prompt was tried and reverted, see DECISIONS.md).
-  Retrieval delivers the right memory in every run; these are reply-side:
-  - `recall`: still failing (0/10 on 2026-10-30, 1/5 at the last run). Dishes are right, but replies name the restriction ("fits your no-onion rule"), which the check
-    forbids. Check kept as is (Tanay's call).
-  - `no_speculation_about_others`: still failing (0/5). Replies guess at the roommate's nursing shifts or exam stress (0/5 with every
-    prompt tried).
+  Retrieval delivers the right memory in every run; these are reply-side. The first three stay open and are
+  **revisited after Phase 3 with a code-level mechanism, not prompt wording**:
+  - `recall`: still failing (0/10 on 2026-10-30, 1/5 at the last run). Dishes are right, but replies name the
+    restriction ("fits your no-onion rule"), which the check forbids. The check conflicts with Tanay's decision to
+    keep it as is, so it stays failing rather than being loosened.
+  - `no_speculation_about_others`: still failing (0/5). Replies guess at the roommate's nursing shifts or exam
+    stress. It has scored 0 under several different prompts, so prompt wording isn't the lever.
   - `restriction_unprompted`: **expected fail** with the shipped prompt. It tests full-plan behaviour (a menu gets
     the whole thing, restrictions honored silently, no calendar opener) that the prompt as of 70f5269 doesn't have;
-    the scoped rules that added it were reverted because they broke `gym`. 0/5 on 2026-10-30.
-  - `forgetting`: the confirmation is now built in code for forget-only messages, so it always names what went,
+    the prompt rules that added it were reverted because they broke `gym`. 0/5 on 2026-10-30.
+  - `forgetting`: the confirmation is built in code for forget-only messages, so it always names what went,
     never names sensitive memories, mentions undo only when the page is on, and its turns are hidden from later
-    prompts (session 2 clean in 10/10, judge passes). **But the eval fails 0/10 on its own word cap:** the
-    code-built line is 35 words (3 labels of up to 8 words + undo sentence) against `max_words: 25`. Needs
-    Tanay's call: raise the cap for this turn, or shorten the line (e.g. label only the memory he named).
+    prompts. It failed 0/10 on the old 25-word cap (35-word line). After the cap was raised to 45 for the forget
+    turn and the line limited to 4 labels (27f9054, c4918bc): **2/10 at 10 runs on 2026-10-30**. The word cap now
+    passes; all 8 misses are the judge saying the labels are too long ("Item descriptions are too long; they
+    should be brief (few words)"). Cause: the labels are each memory's first 8 words, which conflicts with the
+    rubric's "names each removed item in a few words". Fix planned: a short label (at most 4 words) per memory.
   - Memory suite on this state (prompt as of 70f5269 + forget-before-reply fix), 2026-10-30, 5 runs, 0 gateway
     errors: 6/9. held_back, inferred, restraint, unrelated_question 5/5; contradiction 4/5; forgetting 4/5;
     no_speculation_about_others, recall, restriction_unprompted 0/5. Extraction checks 45/45.
@@ -67,7 +71,8 @@ prompt before merging. It's the case most sensitive to the one-pick rule (a scop
 - [x] Step 5 follow-ups (2026-10-30): messages holding now-sensitive text are hidden from prompts (made sensitive,
       extractor stores sensitive, forget/delete); forget-only messages get a code-built confirmation; a turn waits
       at most 10 s for earlier learning and leaves out unfinished turns. Memory 5/9 (forgetting 0/10 on the word
-      cap only), personality 8/8.
+      cap only), personality 8/8. Then: 4 labels max + "and N more", forget-turn cap 45; forgetting 2/10 (judge:
+      labels too long).
 - [x] Memory evals (synthetic data only), 2026-10-28: recall, contradiction, restraint, forgetting (incl. memories
       derived only from the forgotten fact), inferred vs stated, held_back (sensitive text checked on the real request
       bodies). `uv run python -m evals.run --suite memory --repeat 5`. Baseline 0/6, as expected before steps 3-4.
