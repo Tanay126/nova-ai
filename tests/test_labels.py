@@ -40,18 +40,20 @@ def test_clean_label_is_at_most_four_words_with_no_trailing_ellipsis(raw, want):
         assert len(got.split()) <= LABEL_MAX_WORDS and not got.endswith(("…", "."))
 
 
-def test_extractor_label_is_stored_and_trimmed():
+def test_store_label_is_trimmed_and_extracted_memories_use_the_fallback():
+    # A label given to the store is trimmed to 4 words. The extractor doesn't write labels (asking for one made it
+    # flag diet restrictions as sensitive, 2026-11-02), so extracted memories are named by the 4-word fallback.
     mem = _store()
+    m = mem.add("profile", "Lifts at the campus gym.", source="stated", actor="test", label="campus gym Mondays at 7am…")
+    assert m.label == "campus gym Mondays at"
     keeper = MemoryKeeper(mem, llm=None)
-    res = keeper.apply([
-        {"op": "add", "type": "profile", "content": "Lifts at the campus gym every Monday at 7am.", "source": "stated",
-         "label": "campus gym Mondays at 7am…"},
-        {"op": "add", "type": "person", "content": "His sister is Ava.", "source": "stated", "label": "sister Ava"},
-    ], {}, "I lift at the campus gym every Monday at 7am. My sister is Ava.", None)
-    assert len(res.applied) == 2
-    labels = sorted(m.label for m in mem.active())
-    assert labels == ["campus gym Mondays at", "sister Ava"]
-    assert all(len(lbl.split()) <= LABEL_MAX_WORDS for lbl in labels)
+    res = keeper.apply([{"op": "add", "type": "person", "content": "His sister is Ava Parikh-Rao.", "source": "stated",
+                         "label": "a label the extractor shouldn't be able to set"}],
+                       {}, "My sister is Ava Parikh-Rao.", None)
+    assert len(res.applied) == 1
+    ava = next(x for x in mem.active() if "Ava" in x.content)
+    assert ava.label is None and ava.short_label == "His sister is Ava"
+    assert len(ava.short_label.split()) <= LABEL_MAX_WORDS
 
 
 def test_update_takes_the_new_label_and_confirm_keeps_it():
