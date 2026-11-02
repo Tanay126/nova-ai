@@ -21,6 +21,8 @@ from typing import Any, Awaitable, Callable
 
 from pydantic import BaseModel, ValidationError
 
+from app import deadline
+
 SIDE_EFFECTS = ("read", "reversible", "irreversible")
 ALLOWED_SIDE_EFFECTS = ("read",)  # Phase 3: read-only. Phase 4 adds the confirm step before widening this.
 DEFAULT_TIMEOUT_S = 15.0
@@ -124,7 +126,7 @@ class ToolOutcome:
     tool: str  # the registered name, or "<unknown>" / "<invalid>" for a name the model made up
     ok: bool
     text: str = field(repr=False)
-    error: str = ""  # error class: unknown_tool | invalid_args | timeout | tool_error | exception
+    error: str = ""  # error class: unknown_tool | invalid_args | timeout | deadline | tool_error | exception
     args: dict = field(default_factory=dict)  # redacted
     result_chars: int = 0
     latency_ms: int = 0
@@ -156,12 +158,18 @@ async def run_tool(registry: Registry, name: str, arguments: dict, ctx: ToolCont
     attempts = 0
     while True:
         attempts += 1
+        left = deadline.left()  # inside a chat turn: never wait past the turn deadline
+        if left is not None and left < deadline.MIN_CALL_S:
+            out = ToolOutcome(t.name, False, f"{t.name} wasn't run: this turn ran out of time; nothing was changed.",
+                              "deadline", args)
+            break
+        timeout = t.timeout_s if left is None else min(t.timeout_s, left)
         try:
-            result = await asyncio.wait_for(t.fn(inp, ctx), timeout=t.timeout_s)
+            result = await asyncio.wait_for(t.fn(inp, ctx), timeout=timeout)
         except (asyncio.TimeoutError, TimeoutError):
             if attempts < 2:
                 continue
-            out = ToolOutcome(t.name, False, f"{t.name} didn't answer within {t.timeout_s:g}s; nothing was "
+            out = ToolOutcome(t.name, False, f"{t.name} didn't answer within {timeout:g}s; nothing was "
                               "changed.", "timeout", args)
         except ToolError as e:
             if e.transient and attempts < 2:
@@ -176,8 +184,9 @@ async def run_tool(registry: Registry, name: str, arguments: dict, ctx: ToolCont
             if size > MAX_RESULT_CHARS:
                 text = text[:MAX_RESULT_CHARS] + f"\n[cut: {size - MAX_RESULT_CHARS} more characters not shown]"
             out = ToolOutcome(t.name, True, text, "", args, result_chars=size)
-        out.attempts = attempts
-        return _done(start, out)
+        break
+    out.attempts = attempts
+    return _done(start, out)
 
 
 def _done(start: float, out: ToolOutcome) -> ToolOutcome:

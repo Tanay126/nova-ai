@@ -7,6 +7,8 @@
 - Each call is logged to tool_log as a redacted summary (tools/registry.py). Results are never logged.
 - The loop doesn't switch models mid-turn: if a model fails partway, the whole turn restarts from step 1 on the
   next model in the fallback chain, so one turn never mixes two models' tool formats.
+- The whole turn runs under the per-turn deadline (app/deadline.py): each model and tool call gets at most the time
+  left, and when it runs out no further call or restart is made (DeadlineExceeded).
 - A model gets tools only if its tool-call probe passed (app/probe.py, sub-step 3.2). If the primary can't call
   tools, the turn goes to the next model in the chain that can. If none can, tools are disabled for this turn: the
   chain answers the original messages without tools and the result says why. Models that can't call tools still
@@ -19,7 +21,7 @@ from typing import Awaitable, Callable
 from opentelemetry.trace import Status, StatusCode
 
 from app import probe
-from app.llm import LLM, LLMError, LLMReply
+from app.llm import LLM, DeadlineExceeded, LLMError, LLMReply, combined
 from app.telemetry import tracer
 from tools.registry import Registry, ToolContext, ToolOutcome, run_tool
 
@@ -58,8 +60,10 @@ async def run_loop(llm: LLM, messages: list[dict], registry: Registry, names: li
             continue
         try:
             return await _one_model(model, messages, registry, names, schemas, ctx, log, totals, outcomes, tried)
+        except DeadlineExceeded:
+            raise  # out of time: no restart on another model
         except LLMError as e:
-            errors.append(str(e))
+            errors.append(e)
             tried += 1
     if not tried:  # nobody can call tools: tools are off for this turn, and the answer is exactly a tools-off call
         reply = await llm.chat(messages)
@@ -69,13 +73,15 @@ async def run_loop(llm: LLM, messages: list[dict], registry: Registry, names: li
     for model in plain:  # every tool-capable model failed: answer without tools
         try:
             reply = await model.chat(messages)
+        except DeadlineExceeded:
+            raise
         except LLMError as e:
-            errors.append(str(e))
+            errors.append(e)
             continue
         res = _result(reply, _add(totals, reply), 1, False, tried, outcomes)
         res.tools_disabled = "every tool-capable model failed"
         return res
-    raise LLMError(" Then: ".join(errors))
+    raise combined(errors)
 
 
 def _add(totals: dict, reply: LLMReply) -> dict:

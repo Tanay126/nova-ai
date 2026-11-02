@@ -57,7 +57,10 @@ class Settings(BaseSettings):
     addon_check: bool = True
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
-    llm_timeout_s: float = 60.0
+    llm_timeout_s: float = 60.0  # background calls: extractor, eval judge, embedding what was learned
+    # Chat turns (sub-step 3.2a): each chat-model call gets this, capped by the per-turn deadline (app/deadline.py)
+    chat_timeout_s: float = 20.0
+    turn_deadline_s: float = 45.0
     groq_api_key: SecretStr = SecretStr("")  # optional free-tier fallback
     monthly_budget_usd: float = 0.0
 

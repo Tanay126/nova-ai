@@ -122,6 +122,8 @@ async def run_case(case: dict, model: str | None, judge_llm) -> dict:
                 msg = IncomingMessage(channel="eval", text=turn["say"], received_at=datetime.now())
                 sent_before = len(rec.bodies)
                 result = await handle_turn(msg, llm, store, memory=keeper)
+                if result.failed:  # a plain failure reply is a gateway error, not a reply to judge
+                    raise result.failed
                 # a forget-only turn is answered in code, with no chat request
                 chat_body = rec.bodies[-1] if len(rec.bodies) > sent_before else ""
                 if result.memory_task:  # learning runs after the reply; wait so the next turn sees it

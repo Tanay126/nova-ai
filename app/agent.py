@@ -5,6 +5,7 @@ single model call, byte-identical to before Phase 3; with NOVA_TOOLS=1 it runs t
 app/tool_loop.py. Every turn is one trace.
 """
 import asyncio
+import contextvars
 import re
 import time
 from collections import Counter
@@ -14,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from opentelemetry.trace import Status, StatusCode
 
+from app import deadline
 from app.config import get_settings, local_ui_enabled
 from app.context import MAX_TURNS, build_messages, format_memories
 from app.llm import LLM, LLMError
@@ -34,6 +36,19 @@ ANOTHER_REQUEST = re.compile(
     r"(?:\b(?:and|then|also|but|plus)|,)\s+(?:what|how|why|when|where|who|which|can|could|would|should|will|do|does|"
     r"is|are|tell|give|help|remind|make|find|show|let|add|plan|write|suggest|recommend)\b", re.I)
 LEARN_WAIT_S = 10.0  # how long a turn waits for earlier turns' learning before leaving those turns out
+
+# What NOVA says when a turn can't be answered (sub-step 3.2a). Each says what failed and invents nothing: no
+# events, no results, no guesses. Nothing is changed by a failed turn (tools are read-only), and these lines are
+# hidden from later prompts.
+FAILED_REPLY = {
+    "busy": "The model gateway is busy right now, so I couldn't answer. Nothing was changed. Try again in a minute.",
+    "unreachable": "I couldn't reach the model I use to answer, so I couldn't reply. Nothing was changed. "
+                   "Try again in a minute.",
+    "deadline": "That took too long, so I stopped. Nothing was changed. Try again, or ask for less at once.",
+}
+FORGET_FAILED = "I couldn't process that just now, so nothing was removed. Try again in a minute."
+FORGET_FAILED_NOTE = ("He asked you to forget something, but it couldn't be processed just now, so nothing was "
+                      "removed. Say so in one short line.")
 MAX_LABELS = 4  # a forget reply names at most this many memories, then says "and N more"
 
 
@@ -50,12 +65,18 @@ class TurnResult:
     recall_ms: int = 0
     recalled: list[tuple[str, str]] = field(default_factory=list)  # (why, content); evals only, never logged
     forgot: int = 0  # memories removed by this turn's forget request
+    failed: Exception | None = None  # the LLMError behind a plain failure reply (evals count it as a gateway error)
 
 
 async def _learn(memory: MemoryKeeper, text: str, reply: str, message_id: int, store: Store,
-                 reply_id: int | None = None) -> LearnResult:
+                 reply_id: int | None = None, timeout_s: float | None = None) -> LearnResult:
     with tracer().start_as_current_span("memory.learn") as span:
-        res = await memory.learn(text, reply, message_id)
+        try:
+            # memory.learn has no await after it starts writing, so a timeout here never leaves a half-applied
+            # batch: either nothing was written or all of it was
+            res = await asyncio.wait_for(memory.learn(text, reply, message_id), timeout_s)
+        except (asyncio.TimeoutError, TimeoutError):
+            res = LearnResult(skipped=["extractor timed out"])
         # counts only: memory text never goes on a span
         span.set_attributes({"nova.memory.applied": len(res.applied), "nova.memory.skipped": len(res.skipped),
                              "nova.memory.sensitive_added": res.sensitive_added,
@@ -85,6 +106,11 @@ def _forgotten(memory: MemoryKeeper, learned: LearnResult) -> tuple[list[str], i
     return labels, sum(m.sensitive for m in gone)
 
 
+def _extractor_failed(learned: LearnResult) -> bool:
+    return not learned.applied and any(s.startswith(("extractor failed", "extractor timed out",
+                                                     "extractor gave unreadable")) for s in learned.skipped)
+
+
 def _memories(n: int) -> str:
     return f"{n} memor{'y' if n == 1 else 'ies'}"
 
@@ -97,6 +123,8 @@ def forget_reply(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
     """The whole reply to a message that is only a forget request, built in code: a count, labels for up to
     MAX_LABELS non-sensitive memories ("and N more" beyond), a number for sensitive ones, the undo sentence only
     when the page is on, no question."""
+    if _extractor_failed(learned):  # the forget wasn't processed: say that, not "nothing matched"
+        return FORGET_FAILED, 0
     labels, private = _forgotten(memory, learned)
     n = len(labels) + private
     if not n:
@@ -114,6 +142,8 @@ def forget_reply(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
 
 def forget_note(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
     """What a forget request removed, for this turn's prompt when the message asks for more than the forget."""
+    if _extractor_failed(learned):
+        return FORGET_FAILED_NOTE, 0
     labels, private = _forgotten(memory, learned)
     n = len(labels) + private
     if not n:
@@ -128,6 +158,15 @@ def forget_note(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
 
 
 async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None = None) -> TurnResult:
+    """One turn, under the per-turn deadline (app/deadline.py): every interactive call shares it."""
+    token = deadline.DEADLINE.set(deadline.start(get_settings().turn_deadline_s))
+    try:
+        return await _turn(msg, llm, store, memory)
+    finally:
+        deadline.DEADLINE.reset(token)
+
+
+async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None) -> TurnResult:
     with tracer().start_as_current_span("nova.turn") as turn:
         trace_id = current_trace_id()
         turn.set_attributes({"nova.channel": msg.channel, "nova.input_chars": len(msg.text)})
@@ -138,7 +177,8 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
         # A forget runs before the reply, so the reply can confirm what actually went (and recall can't bring it back).
         learned, note, fixed = None, None, None
         if memory and FORGET_REQUEST.search(msg.text):
-            learned = await _learn(memory, msg.text, "(not replied yet)", user_msg_id, store)
+            learned = await _learn(memory, msg.text, "(not replied yet)", user_msg_id, store,
+                                   timeout_s=max(0.0, deadline.left() or 0.0))  # inside the turn's time
             if only_forget(msg.text):  # nothing else asked: the confirmation is built in code, no model call
                 fixed, forgot = forget_reply(memory, learned)
             else:
@@ -190,10 +230,11 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
                                          "nova.tools.disabled": loop.tools_disabled or "no"})
                 else:
                     reply = await llm.chat(messages)
-            except LLMError as e:  # the user message is kept; the caller shows the error
+            except LLMError as e:  # the user message is kept; he gets a plain line saying what failed
                 span.set_status(Status(StatusCode.ERROR, str(e)))
-                turn.set_status(Status(StatusCode.ERROR, "llm failed"))
-                raise
+                turn.set_status(Status(StatusCode.ERROR, f"llm failed: {e.kind}"))
+                turn.set_attribute("nova.reply", f"failed-{e.kind}")
+                return _failed(e, msg, store, trace_id, learned, forgot, int((time.perf_counter() - start) * 1000))
             latency_ms = int((time.perf_counter() - start) * 1000)
             span.set_attributes({
                 "gen_ai.system": reply.provider, "gen_ai.request.model": reply.model,
@@ -212,8 +253,9 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
                 store.hide([reply_id])
             task = _done(learned)
         else:
-            task = asyncio.create_task(_learn(memory, msg.text, reply.text, user_msg_id, store, reply_id)) \
-                if memory else None
+            # learning is background work: it runs outside the turn's deadline
+            task = asyncio.create_task(_learn(memory, msg.text, reply.text, user_msg_id, store, reply_id),
+                                       context=_without_deadline()) if memory else None
         if memory and not task.done():
             memory.inflight[task] = (user_msg_id, reply_id)
         return TurnResult(reply.text, reply.provider, reply.model,
@@ -230,7 +272,8 @@ async def _history(store: Store, memory: MemoryKeeper | None) -> list[dict]:
     if memory and memory.inflight:
         running = [t for t in memory.inflight if not t.done()]
         if running:
-            await asyncio.wait(running, timeout=LEARN_WAIT_S)
+            left = deadline.left()
+            await asyncio.wait(running, timeout=LEARN_WAIT_S if left is None else max(0.0, min(LEARN_WAIT_S, left)))
         for t, ids in list(memory.inflight.items()):
             if t.done():
                 del memory.inflight[t]
@@ -240,6 +283,25 @@ async def _history(store: Store, memory: MemoryKeeper | None) -> list[dict]:
                 skip.update(ids)
     rows = store.for_prompt(MAX_TURNS + len(skip))
     return [m for m in rows if m["id"] not in skip][-MAX_TURNS:]
+
+
+def _failed(e: Exception, msg: IncomingMessage, store: Store, trace_id: str, learned: LearnResult | None,
+            forgot: int, latency_ms: int) -> TurnResult:
+    """The turn couldn't be answered: a fixed line saying what failed, hidden from later prompts, nothing learned
+    (a forget that already ran stays done)."""
+    kind = getattr(e, "kind", "unreachable")
+    text = FAILED_REPLY.get(kind, FAILED_REPLY["unreachable"])
+    reply_id = store.add("assistant", text, msg.channel, trace_id=trace_id, provider="nova", model=f"failed-{kind}",
+                         input_tokens=0, output_tokens=0, latency_ms=latency_ms)
+    store.hide([reply_id])
+    return TurnResult(text, "nova", f"failed-{kind}", 0, 0, latency_ms, trace_id,
+                      _done(learned) if learned is not None else None, forgot=forgot, failed=e)
+
+
+def _without_deadline() -> contextvars.Context:
+    ctx = contextvars.copy_context()
+    ctx.run(deadline.DEADLINE.set, None)
+    return ctx
 
 
 def _done(learned: LearnResult) -> asyncio.Future:

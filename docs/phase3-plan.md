@@ -265,7 +265,7 @@ today, which is far too long for a chat turn. Proposed (sub-step 3.2a):
 - Chat turns use a **20 s** client timeout per call. That covers today's ~1 s replies and 2–4 s tool steps with
   margin.
 - On timeout or 503, fail over automatically to glm-5-3 (20 s), then send him a plain message:
-  "The model gateway is busy right now, so I couldn't answer. Try again in a minute."
+  "The model gateway is busy right now, so I couldn't answer. Nothing was changed. Try again in a minute."
 - **Per-turn deadline: 45 s** for the whole turn, across all steps of the 8-step loop, tool calls and failover. Each
   model or tool call gets `min(its own timeout, time left)`. When the deadline passes, the loop stops before the
   next call and NOVA sends a plain message: "That took too long, so I stopped. Nothing was changed. Try again, or
@@ -309,7 +309,7 @@ baseline.
 | 3.0 | **Gateway add-ons off:** send `x-obleth-boons: off` on every gateway request (chat, fallback, extractor, judge, embeddings); record serving model and add-on metadata; startup check and `/health` gate | Recording-transport tests: the header is on every recorded request from every path, including failover; a missing header fails. **Done 2026-11-02 (920e1ce):** 200 tests pass; personality 7/8 | Done |
 | 3.1 | Registry (read-only), 8-step loop, `tool_log`, template, time/date tool. **All tools disabled in chat by default (`NOVA_TOOLS=0`)**; chat behaviour and the assembled prompt unchanged (section 3) | Golden-file test: with tools disabled, assembled prompt and request body byte-identical to before 3.1; only `read` tools register; timeout → readable `ToolError`; step 9 never runs (code-checked); `tool_log` rows hold no content; `time_now` answers in his timezone. **Done 2026-11-02:** 231 tests pass; tools off by default; memory 6/9 at 5 runs (contradiction 4/5, forgetting 5/5, held_back 5/5, inferred 4/5, restraint 5/5, unrelated_question 5/5; known issues recall 1/5, no_speculation_about_others 0/5, restriction_unprompted 0/5); personality 8/8 at 5 runs (companion_10_turn 3/5, then 6/10 at 10 runs as it moved by 2; deadlines 5/5, gym 5/5, low_day 4/5, no_calendar 5/5, no_schedule_guess 5/5, not_human 3/5, thanks 5/5); `system.md` 0 changed lines | Done |
 | 3.2 | Tool-call probe at startup and in `/health` (section 6); per-model capability in memory (10-minute TTL, manual refresh `/health?refresh_tools=1`); tools only for models that passed | Probe passes on qwen35-27b and glm-5-3 with a synthetic tool; `/health` shows it; with a mock "no tool calls" model, tools turn off and the turn behaves as today | Yes |
-| 3.2a | Interactive timeout, failover and per-turn deadline (section 4, ASU gateway) | Fake-slow-gateway tests: 20 s timeout → glm-5-3 → plain message; a 503 with `Retry-After` handled; the multi-step test stops at the 45 s turn deadline with the plain message and no further calls; tool calls parsed from complete messages, with deltas accumulated | Yes |
+| 3.2a | Interactive timeout, failover and per-turn deadline (section 4, ASU gateway); plain failure messages (section 11) are hidden from later prompts; background calls (extractor, judge, learning embeds) run outside the deadline with their own timeouts | Fake-slow-gateway tests: 20 s timeout → glm-5-3 → plain message; a 503 with `Retry-After` handled; the multi-step test stops at the 45 s turn deadline with the plain message and no further calls; tool calls parsed from complete messages, with deltas accumulated | Yes |
 | 3.2b | `reasoning_effort: "none"` vs `LLM_PRIMARY_EXTRA` | Personality (5), memory (5), `gym` (10) and latency compared; switched only if none is worse, else recorded and kept as is | Yes |
 | 3.3 | Capability statement built in code (section 7), and **tools turned on in chat together with it** (`NOVA_TOOLS=1`) *(gym@10)* | Assembled-prompt test: byte-identical with no tools enabled; `no_schedule_guess` both variants pass; `gym` rule met | Yes |
 | 3.4 | Notes and todos read tools over `data/notes/` (synthetic fixture folder in tests) | List/search/show tools; nothing writes; tests | Yes |
@@ -485,8 +485,10 @@ from guesswork:
 | Empty result | success with 0 items | "Nothing on your calendar Monday to Sunday." Said only after a successful call. |
 | Partial result (a page failed) | pagination error | Treated as a failure, not a partial answer |
 | Lane-B route down | adapter error | Fails closed: "I can't read your calendar right now." No lane-A fallback. |
-| Gateway busy or slow | 20 s client timeout, or a 503 with `Retry-After` | Fails over to glm-5-3; if that fails too: "The model gateway is busy right now, so I couldn't answer. Try again in a minute." |
+| Gateway busy or slow | 20 s client timeout, or a 503 with `Retry-After` | Fails over to glm-5-3; if that fails too: "The model gateway is busy right now, so I couldn't answer. Nothing was changed. Try again in a minute." |
 | Turn too long | 45 s per-turn deadline (all steps) | "That took too long, so I stopped. Nothing was changed. Try again, or ask for less at once." |
+| Model unreachable (connection, auth, unknown model) | adapter error on every model in the chain | "I couldn't reach the model I use to answer, so I couldn't reply. Nothing was changed. Try again in a minute." |
+| Forget not processed (extractor failed or too slow) | extractor error or timeout before the reply | "I couldn't process that just now, so nothing was removed. Try again in a minute." |
 
 Evals in section 12 check each row.
 

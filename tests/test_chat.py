@@ -49,12 +49,17 @@ def test_second_turn_sees_first(setup):
     assert llm.calls[1][0]["role"] == "system"
 
 
-def test_model_down_gives_503_with_readable_message(setup):
+def test_model_down_gives_a_plain_message_that_says_what_failed(setup):
     client, store, llm = setup
     llm.error = "Can't reach Ollama. Is `ollama serve` running?"
     r = client.post("/chat", json={"text": "hello?"})
-    assert r.status_code == 503 and "ollama serve" in r.json()["detail"]
-    assert [m["role"] for m in store.recent()] == ["user"]  # his message isn't lost
+    assert r.status_code == 200
+    assert r.json()["reply"] == ("I couldn't reach the model I use to answer, so I couldn't reply. Nothing was "
+                                 "changed. Try again in a minute.")
+    assert r.json()["model"] == "failed-unreachable"
+    msgs = store.recent()
+    assert [m["role"] for m in msgs] == ["user", "assistant"]  # his message isn't lost
+    assert [m["role"] for m in store.for_prompt()] == ["user"]  # the failure line never goes in a prompt
 
 
 @pytest.mark.parametrize("text", ["", "   "])

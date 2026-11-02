@@ -4,6 +4,7 @@ Nothing else in the codebase imports a model SDK, so the provider can change
 without a rewrite. Primary: a model on the ASU gateway (any OpenAI-compatible
 API). When it fails: a second gateway model, then local Ollama.
 """
+import asyncio
 import json
 import re
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ from typing import Protocol
 
 import httpx
 
+from app import deadline
 from app.config import get_settings, thinking_off_problem
 
 
@@ -27,7 +29,26 @@ def gateway_headers(api_key: str) -> dict:
 
 
 class LLMError(RuntimeError):
-    """A model call failed. The message is safe to show in logs and the UI."""
+    """A model call failed. The message is safe to show in logs and the UI.
+
+    `kind` says what failed, so the reply to him can say it without guessing: "busy" (timeout, 503, 429),
+    "unreachable" (connection, auth, unknown model, other HTTP errors), "deadline" (the turn ran out of time)."""
+
+    def __init__(self, message: str, kind: str = "unreachable"):
+        super().__init__(message)
+        self.kind = kind
+
+
+class DeadlineExceeded(LLMError):
+    """The turn's deadline passed; no further call is made this turn."""
+
+    def __init__(self, message: str):
+        super().__init__(message, kind="deadline")
+
+
+MAX_RETRIES = 2  # retries of a 503/429 that sends Retry-After, with backoff, inside the turn deadline
+MAX_RETRY_WAIT_S = 10.0  # never wait longer than this for one retry
+RATE_LIMIT_MAX_WAIT_S = 2.0  # a 429 is retried only if Retry-After is this short (Phase 3 plan, section 11)
 
 
 @dataclass
@@ -63,10 +84,11 @@ class OllamaLLM:
 
     def __init__(self, base_url: str, model: str, timeout_s: float = 60.0,
                  transport: httpx.AsyncBaseTransport | None = None,
-                 options: dict | None = None, format: str | None = None):
+                 options: dict | None = None, format: str | None = None, interactive: bool = False):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_s = timeout_s
+        self.interactive = interactive  # a chat-turn call: capped by the turn deadline
         self.options = options  # e.g. {"temperature": 0} for the eval judge
         self.format = format  # "json" forces a JSON reply
         self._transport = transport  # tests inject a mock transport
@@ -79,13 +101,14 @@ class OllamaLLM:
             payload["options"] = self.options
         if self.format:
             payload["format"] = self.format
+        timeout = deadline.call_timeout(self.timeout_s) if self.interactive else self.timeout_s
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_s, transport=self._transport) as client:
+            async with httpx.AsyncClient(timeout=timeout, transport=self._transport) as client:
                 r = await client.post(f"{self.base_url}/api/chat", json=payload)
         except httpx.ConnectError as e:
             raise LLMError(f"Can't reach Ollama at {self.base_url}. Is `ollama serve` running?") from e
         except httpx.TimeoutException as e:
-            raise LLMError(f"Ollama took longer than {self.timeout_s:.0f}s to answer.") from e
+            raise LLMError(f"Ollama took longer than {timeout:.0f}s to answer.", kind="busy") from e
 
         if r.status_code == 404 and "not found" in r.text:
             raise LLMError(f"Model '{self.model}' isn't installed. Run `ollama pull {self.model}`.")
@@ -113,10 +136,12 @@ class OpenAICompatLLM:
 
     def __init__(self, base_url: str, api_key: str, model: str, timeout_s: float = 60.0,
                  transport: httpx.AsyncBaseTransport | None = None,
-                 options: dict | None = None, format: str | None = None, provider: str = "asu"):
+                 options: dict | None = None, format: str | None = None, provider: str = "asu",
+                 interactive: bool = False):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_s = timeout_s
+        self.interactive = interactive  # a chat-turn call: capped by the turn deadline
         self.options = options  # same meaning as OllamaLLM: {"temperature": 0}
         self.format = format
         self.provider = provider
@@ -157,10 +182,12 @@ class OpenAICompatEmbedder:
     """Any /v1/embeddings API. Recall never passes it sensitive memories (see memory/recall.py)."""
 
     def __init__(self, base_url: str, api_key: str, model: str, timeout_s: float = 60.0,
-                 transport: httpx.AsyncBaseTransport | None = None, provider: str = "asu"):
+                 transport: httpx.AsyncBaseTransport | None = None, provider: str = "asu",
+                 interactive: bool = False):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_s = timeout_s
+        self.interactive = interactive  # recall's query embedding runs inside the turn deadline
         self.provider = provider
         self._api_key = api_key  # never logged or put in error messages
         self._transport = transport
@@ -182,24 +209,50 @@ async def _gateway_post(client_of: OpenAICompatLLM | OpenAICompatEmbedder, path:
     Returns the JSON body and the add-ons the gateway reports acting on the request ("" if none reported).
     """
     c = client_of
-    headers = gateway_headers(c._api_key)
-    try:
-        async with httpx.AsyncClient(timeout=c.timeout_s, transport=c._transport) as client:
-            r = await client.post(f"{c.base_url}{path}", json=payload, headers=headers)
-    except httpx.ConnectError as e:
-        raise LLMError(f"Can't reach the {c.provider} gateway at {c.base_url}.") from e
-    except httpx.TimeoutException as e:
-        raise LLMError(f"The {c.provider} gateway took longer than {c.timeout_s:.0f}s to answer.") from e
+    headers = gateway_headers(c._api_key)  # add-ons off on every attempt, retries included
+    interactive = getattr(c, "interactive", False)
+    for attempt in range(MAX_RETRIES + 1):
+        timeout = deadline.call_timeout(c.timeout_s) if interactive else c.timeout_s
+        try:
+            async with httpx.AsyncClient(timeout=timeout, transport=c._transport) as client:
+                r = await client.post(f"{c.base_url}{path}", json=payload, headers=headers)
+        except httpx.ConnectError as e:
+            raise LLMError(f"Can't reach the {c.provider} gateway at {c.base_url}.") from e
+        except httpx.TimeoutException as e:
+            raise LLMError(f"The {c.provider} gateway took longer than {timeout:.0f}s to answer.", kind="busy") from e
+        wait = _retry_wait(r, attempt)
+        if wait is None or attempt == MAX_RETRIES:
+            break
+        remaining = deadline.left() if interactive else None
+        if remaining is not None and wait + deadline.MIN_CALL_S >= remaining:
+            break  # no time to wait and try again inside the turn
+        await (deadline.sleep(wait) if interactive else asyncio.sleep(wait))
 
     if r.status_code in (401, 403):
         raise LLMError(f"The {c.provider} gateway rejected the API key (HTTP {r.status_code}).")
     if r.status_code == 404:
         raise LLMError(f"Model '{c.model}' isn't on the {c.provider} gateway. Check GET /models.")
     if r.status_code == 429:
-        raise LLMError(f"The {c.provider} gateway is rate-limiting us. Try again shortly.")
+        raise LLMError(f"The {c.provider} gateway is rate-limiting us. Try again shortly.", kind="busy")
+    if r.status_code == 503:
+        raise LLMError(f"The {c.provider} gateway is busy (HTTP 503).", kind="busy")
     if r.status_code != 200:
         raise LLMError(f"The {c.provider} gateway returned HTTP {r.status_code}: {r.text[:200]}")
     return r.json(), r.headers.get(ADDONS_HEADER, "")
+
+
+def _retry_wait(r: httpx.Response, attempt: int) -> float | None:
+    """Seconds to wait before retrying this response, or None if it shouldn't be retried. Only a 503, or a 429
+    with a short Retry-After, that sends Retry-After is retried; the wait doubles each time."""
+    if r.status_code not in (429, 503):
+        return None
+    try:
+        after = float(r.headers.get("retry-after", ""))
+    except ValueError:
+        return None
+    if after < 0 or (r.status_code == 429 and after > RATE_LIMIT_MAX_WAIT_S):
+        return None
+    return min(after * (2 ** attempt), MAX_RETRY_WAIT_S)
 
 
 class FallbackLLM:
@@ -210,13 +263,21 @@ class FallbackLLM:
         self.model = getattr(chain[0], "model", "?")
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMReply:
-        errors = []
+        errors: list[LLMError] = []
         for llm in self.chain:
             try:
                 return await llm.chat(messages, tools)
+            except DeadlineExceeded:
+                raise  # out of time: no further model is tried this turn
             except LLMError as e:
-                errors.append(str(e))
-        raise LLMError(" Then: ".join(errors))
+                errors.append(e)
+        raise combined(errors)
+
+
+def combined(errors: list[LLMError]) -> LLMError:
+    """One error for a chain where every model failed: "busy" if they all were, else "unreachable"."""
+    kind = "busy" if errors and all(e.kind == "busy" for e in errors) else "unreachable"
+    return LLMError(" Then: ".join(str(e) for e in errors), kind=kind)
 
 
 def build_llm(model: str | None = None, *, background: bool = False, fallback: bool = True,
@@ -227,8 +288,10 @@ def build_llm(model: str | None = None, *, background: bool = False, fallback: b
     `transport` lets the memory evals record every request body actually sent.
     """
     s = get_settings()
-    local = OllamaLLM(s.ollama_base_url, s.ollama_model, s.llm_timeout_s, options=options, format=format,
-                      transport=transport)
+    interactive = not background  # chat-turn models: 20 s per call, capped by the turn deadline
+    timeout = s.chat_timeout_s if interactive else s.llm_timeout_s
+    local = OllamaLLM(s.ollama_base_url, s.ollama_model, timeout, options=options, format=format,
+                      transport=transport, interactive=interactive)
     if s.llm_provider == "ollama":
         return local
     if s.llm_provider == "asu":
@@ -236,17 +299,17 @@ def build_llm(model: str | None = None, *, background: bool = False, fallback: b
         extra = s.llm_primary_extra if model == s.llm_primary_model else {}
         if problem := thinking_off_problem(model, extra):
             raise LLMError(problem)
-        primary = OpenAICompatLLM(s.llm_primary_base_url, s.llm_primary_api_key.get_secret_value(), model, s.llm_timeout_s,
+        primary = OpenAICompatLLM(s.llm_primary_base_url, s.llm_primary_api_key.get_secret_value(), model, timeout,
                                   options={**extra, **(options or {})} or None, format=format,
-                                  transport=transport)
+                                  transport=transport, interactive=interactive)
         if not fallback:
             return primary
         chain: list[LLM] = [primary]
         if s.llm_fallback_model and s.llm_fallback_model != model:
             chain.append(OpenAICompatLLM(s.llm_fallback_base_url or s.llm_primary_base_url,
                                          (s.llm_fallback_api_key or s.llm_primary_api_key).get_secret_value(),
-                                         s.llm_fallback_model, s.llm_timeout_s, options=options, format=format,
-                                         transport=transport))
+                                         s.llm_fallback_model, timeout, options=options, format=format,
+                                         transport=transport, interactive=interactive))
         if s.llm_local_fallback == "ollama":
             chain.append(local)
         return FallbackLLM(*chain) if len(chain) > 1 else primary
@@ -262,7 +325,7 @@ def build_embedder(transport: httpx.AsyncBaseTransport | None = None) -> Embedde
     if s.llm_provider != "asu" or not s.llm_embedding_model:
         return None
     return OpenAICompatEmbedder(s.llm_primary_base_url, s.llm_primary_api_key.get_secret_value(),
-                                s.llm_embedding_model, s.llm_timeout_s, transport=transport)
+                                s.llm_embedding_model, s.llm_timeout_s, transport=transport, interactive=True)
 
 
 def get_llm() -> LLM:

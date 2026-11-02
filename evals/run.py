@@ -78,6 +78,8 @@ async def run_case(case: dict, llm, judge_llm) -> dict:
     for i, text in enumerate(case["turns"], 1):
         msg = IncomingMessage(channel="eval", text=text, received_at=datetime.now())
         turn = await handle_turn(msg, llm, store)
+        if turn.failed:  # a plain failure reply is a gateway error, not a reply to judge
+            raise turn.failed
         reply = turn.reply
         latencies.append(turn.latency_ms)
         transcript.append(("user", text))
