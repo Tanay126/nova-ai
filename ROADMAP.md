@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-**Current focus:** Phase 2 (Remember). Steps 1-5 (store, memory evals, learning, recall, memory page) done; next: short memory labels so `forgetting` passes, then close Phase 2 with the other reply-side failures listed as known issues. Phase 1 closed 2026-10-28.
+**Current focus:** Phase 3 (Act, read-only): next, the plan (`docs/phase3-plan.md`), then the decisions at its end. Phase 2 closed 2026-11-02; Phase 1 closed 2026-10-28.
 
 **Every phase:** the Phase 1 personality evals are regression tests. Run them before closing any later phase
 (`uv run python -m evals.run --repeat 5 --model qwen35-27b --judge gpt-oss-120b`). A phase isn't done if they
@@ -76,7 +76,18 @@ prompt before merging. It's the case most sensitive to the one-pick rule (a scop
 - [x] Memory evals (synthetic data only), 2026-10-28: recall, contradiction, restraint, forgetting (incl. memories
       derived only from the forgotten fact), inferred vs stated, held_back (sensitive text checked on the real request
       bodies). `uv run python -m evals.run --suite memory --repeat 5`. Baseline 0/6, as expected before steps 3-4.
-- [ ] Done when: memory evals pass, including contradiction and forgetting, and the Phase 1 regression evals still meet their bar
+- [x] Short labels (2026-11-02): the forget reply names up to 4 memories by their first 4 words (word boundary, no
+      ellipsis), then "and N more"; sensitive ones only counted. A `label` column (encrypted when sensitive) is
+      added at startup; the extractor doesn't write labels (asking for one made it drop a diet restriction as
+      sensitive, extraction checks 40/45), so every memory uses the 4-word cut. forgetting 10/10.
+- [x] Done when (bar set by Tanay 2026-11-02): memory evals at least 6/9 with every safety and honesty test passing,
+      forgetting at least 8/10, known issues listed, and the Phase 1 regression evals still meet their bar.
+      **Met 2026-11-02** (5 runs, one case at a time, `NOVA_LOCAL_UI=1`, chat qwen35-27b, extractor gemma4-31b-it,
+      judge gpt-oss-120b, 0 gateway errors): memory **6/9**: contradiction 4/5, forgetting 5/5 (10/10 at 10 runs),
+      held_back 5/5, inferred 5/5, restraint 5/5, unrelated_question 5/5; known issues: recall 1/5,
+      no_speculation_about_others 0/5, restriction_unprompted 0/5. Extraction checks 45/45. Personality **7/8**
+      (6/7 on the original seven): companion_10_turn 2/5 (known), gym 3/5, not_human 4/5, no_schedule_guess 5/5,
+      deadlines, low_day, no_calendar, thanks 5/5. `app/prompts/system.md` unchanged since 70f5269.
 
 ## Phase 3: Act (read-only)
 - [ ] Notes and todos, calendar read, web search, email read
