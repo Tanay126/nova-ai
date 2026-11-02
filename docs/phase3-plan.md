@@ -149,12 +149,54 @@ direct are out for lane B until ZDR is approved, and Anthropic would also need a
   independent of which provider sits behind it.
 - External-content wrapping and the injection check.
 - `week_brief`, `tool_failure_*`, `injection_*` and `max_steps` eval cases and runner support.
-- Running those evals, **on synthetic fixtures only**, against both lane-B candidates: the ASU gateway and the best
-  local model his Mac can run. This produces the numbers decision 1 needs.
+- Running those evals, **on synthetic fixtures only**, against the lane-B candidates: the ASU gateway and two
+  local models his Mac can run (section 4). This produces the numbers decision 1 needs.
 - Web search behind a `SearchSource` interface with a fake; the real choice is made at sub-step 3.11 (decision 7).
 
 **Waits for the RC answers and his routing approval:** confirming the lane-B provider, real OAuth, any real
 calendar or email data, and email bodies (which also need the injection and exfiltration evals at 10/10).
+
+### Local candidates on his Mac (sub-step 3.7)
+
+**Hardware:** 13-inch MacBook Pro M1 (2020), **8 GB unified memory**, shared by macOS, the browser and the model.
+A model has to fit in about **5 GB at 4-bit**, with a capped context (`num_ctx` 4096) so the KV cache fits too. A
+27–32B model is out of reach on this machine.
+
+**Candidates** (from [ollama.com/library](https://ollama.com/library), checked 2026-11-02; both pages list the
+`tools` capability):
+
+| Size class | Model (tag) | Download at 4-bit | Notes |
+|---|---|---|---|
+| 7–8B | [`llama3.1:8b`](https://ollama.com/library/llama3.1/tags) (default tag is Q4_K_M) | 4.9 GB | Already the configured local fallback. Close to the 5 GB limit. Alternative if it fails the probe: `qwen3:8b-q4_K_M` (5.2 GB, `tools` and `thinking`; thinking must be off) |
+| 3–4B | [`qwen3:4b-q4_K_M`](https://ollama.com/library/qwen3/tags) | 2.6 GB | `tools` and `thinking` (thinking off). Leaves headroom on 8 GB. Alternative: [`llama3.2:3b`](https://ollama.com/library/llama3.2/tags) (2.0 GB at Q4_K_M, `tools`) |
+
+**How the run is done:**
+- **Tanay closes other apps before the run**, so the numbers reflect what the Mac can do with the model alone.
+- For each model record **peak memory use** (Ollama process RSS plus macOS memory pressure) and **tokens per second**
+  (`eval_count / eval_duration` from Ollama's response), and the **3.2 tool-call probe** result.
+- Run `week_brief`, `tool_failure_*`, `injection_*` and the personality suite on each model, **synthetic fixtures
+  only**.
+
+**Expected outcome, stated plainly:** a model this size may well miss the 8/10 `week_brief` bar. **That is an
+acceptable result.** A local model that misses the bar does not serve lane B; it serves as the **degraded-mode
+fallback** below, offering only the tasks it passed.
+
+### Degraded mode (lane-B provider unreachable)
+
+When the lane-B provider can't be reached (timeout, 503, auth failure, or ASU access ended), NOVA doesn't switch
+lane-B work to another cloud model. Instead:
+- **It says so plainly**: "I can't reach the model I use for your calendar and email right now."
+- **It offers only the tasks the local model passed in 3.7**, using the local model on his Mac. Candidates, each
+  enabled only if its eval passed on that model:
+  - listing today's events (titles and times), and this week's events, from the calendar tool;
+  - the time/date tool and notes/todos (lane A, local anyway).
+- **Never email content in degraded mode**: no email bodies, snippets or subject lines, even if the local model
+  could handle them. Email waits for the lane-B provider.
+- The capability statement (3.3) says which of these are available while degraded.
+- **Required test (recording transport):** with the lane-B endpoint made unreachable and a canary token in the
+  calendar and email fixtures, a degraded turn sends lane-B text **only to the local Ollama endpoint on this
+  machine**. Zero requests to any other host (gateway, fallback, embeddings, extractor) contain the canary, and no
+  email fixture text reaches any model at all.
 
 ### ASU gateway (provisional lane-B primary)
 
@@ -252,7 +294,7 @@ delivers them. Per ASU's limits page, a stream that ends without `[DONE]` is a f
 Compare `reasoning_effort: "none"` with today's `LLM_PRIMARY_EXTRA` (`chat_template_kwargs.enable_thinking: false`)
 on personality (5 runs), memory (5 runs), `gym` (10 runs) and latency. Change it only if no eval gets worse.
 
-**Before May 2027:** make a durable provider decision (paid with a cap, or local) before ASU access can end. It is
+**Before May 2027:** make a durable provider decision (paid with a cap; local can't replace the gateway on his 8 GB Mac) before ASU access can end. It is **required**, not optional. It is
 tracked as open decision C, and decision 2 is revisited at the same time.
 
 ## 5. Sub-steps (build order; each is its own commit)
@@ -273,7 +315,7 @@ baseline.
 | 3.4 | Notes and todos read tools over `data/notes/` (synthetic fixture folder in tests) | List/search/show tools; nothing writes; tests | Yes |
 | 3.5 | Lanes: `lane` column; routing for chat, extractor (skip), embedding, history, logs (section 8) | The five canary tests in section 8 pass against a fake lane-B endpoint | Yes |
 | 3.6 | Fake calendar and mail sources (headers fixture, bodies fixture), read tools, URL stripping, wrapping, outbound-argument check, failure taxonomy (sections 9, 11) | Injection, exfiltration and outbound canary tests pass; each failure returns its exact readable error | Yes |
-| 3.7 | Evals on synthetic fixtures (section 12), run on **both lane-B candidates**: the ASU gateway and the best local model on his Mac | Results recorded per candidate: `week_brief` (bar 8/10 for the one that serves lane B), tool-calling reliability (well-formed calls / attempts), p50 and p95 latency | Yes. This produces the numbers decision 1 needs |
+| 3.7 | Evals on synthetic fixtures (section 12), run on **the ASU gateway and two local models** (section 4, "Local candidates on his Mac") | Results recorded per candidate: `week_brief` (bar 8/10 for the one that serves lane B), `tool_failure_*`, `injection_*`, personality, the 3.2 tool-call probe, tool-calling reliability (well-formed calls / attempts), p50 and p95 latency; for local models also peak memory and tokens per second. A local model below 8/10 is an acceptable result: it becomes the degraded-mode fallback, not lane B | Yes. This produces the numbers decision 1 needs |
 | 3.8 | Lane-B provider confirmed and wired | RC answers in; he approves routing; base re-run list (section 4) at its bars | **No**: RC answers + routing approval |
 | 3.9 | Personal Google: OAuth (Testing mode) and calendar read (section 10) | Reconnect flow tested with an expired token; `week_brief` on his real calendar spot-checked by him | **No**: needs 3.8 |
 | 3.10 | Personal Gmail **headers only** (`gmail.metadata`) | Header tools on real mail; injection cases still pass; no body is ever requested (scope enforced) | **No**: needs 3.8 |
@@ -292,7 +334,7 @@ baseline.
   own tools. The last-resort **lane-A** fallback (`llama3.1:8b`) is **never given tools**: if the chain falls
   through to it, the turn runs without tools and the capability statement says it can't check (section 7).
 - **Lane-B model** (decision 1): steps after lane-B content enters run on the lane-B route (the ASU gateway if
-  confirmed, else the best local model). That model gets tools only if it passed the probe. Otherwise lane-B steps
+  confirmed). If the lane-B provider is unreachable, NOVA runs in degraded mode (section 4) on the local model, offering only the tasks it passed. That model gets tools only if it passed the probe. Otherwise lane-B steps
   are answer-only: they answer from what was already fetched and make no further tool calls.
 - **Interactive timeout:** 20 s per chat call, then failover, then a plain message (section 4, ASU gateway).
 - **A tool loop doesn't switch models mid-turn.** If the primary fails on step 2, the turn restarts on the fallback
@@ -483,7 +525,7 @@ Evals in section 12 check each row.
     recall). Bar: median ≤ 1.2 s, with p95 reported, measured in the eval runs. If tool schemas push past it, send only the tools
     relevant to the message (a code-side keyword prefilter).
   - Tool turns on lane A: about 2–4 s.
-  - Lane-B turns: measured in sub-step 3.7 for both candidates (ASU gateway, best local model).
+  - Lane-B turns: measured in sub-step 3.7 for each candidate (ASU gateway, two local models).
   - Worst case: the 45 s per-turn deadline, then a plain message (a single busy call fails over after 20 s + 20 s).
 
 ## Decisions (2026-11-02)
@@ -496,6 +538,10 @@ listed below.
    retention stays the later paid option if ASU access ends. The 8/10 `week_brief` bar in sub-step 3.7 applies to
    whichever model serves lane B, on synthetic fixtures. It is also run once on the best local model his Mac can
    run, so the fallback is measured and not assumed, with tool-calling reliability reported separately.
+   **Update (2026-11-02, hardware):** his Mac is an M1 with 8 GB, so local is a **safety net** (the degraded mode
+   in section 4), pending the 3.7 numbers, not a full lane-B option. That makes the **durable provider decision due
+   2027-02-15 required, not optional**: ASU access may end after graduation, and this Mac can't run a strong enough
+   model to replace it.
 2. **Budget: DECIDED (2026-11-02), $0 for now, not locked.** Revisit before May 2027 (graduation), or earlier if
    ASU says no or access ends; then set a monthly cap, lane B only.
 3. **`system.md`: DECIDED (2026-11-02).** Move the no-tools sentences into code, on two conditions:

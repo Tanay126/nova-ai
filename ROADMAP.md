@@ -106,7 +106,7 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
   - 2026-11-02 (Phase 2 close): 4/5
   - 2026-11-02 (after 3.0): 3/5
   - 2026-11-02 (after 3.1, chat path unchanged with tools off): 3/5
-- [ ] **Due 2027-02-15: durable provider decision (paid with a cap, or local)**, three months before the May 2027
+- [ ] **Due 2027-02-15: durable provider decision (paid with a cap), required**: his 8 GB M1 can't run a strong enough local model, so local is only a safety net; three months before the May 2027
       graduation, or sooner if RC says ASU access ends earlier. Revisits the $0 budget (DECISIONS.md, decision 2).
 - [ ] Notes and todos, calendar read, web search, email read
 - [ ] Done when: it answers "what's my week look like" accurately and tool failures are handled gracefully
