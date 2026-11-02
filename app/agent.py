@@ -186,7 +186,8 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
                     span.set_attributes({"nova.tools.offered": len(names), "nova.tools.steps": loop.steps,
                                          "nova.tools.calls": loop.tool_calls,
                                          "nova.tools.stopped_at_limit": loop.stopped_at_limit,
-                                         "nova.tools.restarts": loop.restarts})
+                                         "nova.tools.restarts": loop.restarts,
+                                         "nova.tools.disabled": loop.tools_disabled or "no"})
                 else:
                     reply = await llm.chat(messages)
             except LLMError as e:  # the user message is kept; the caller shows the error

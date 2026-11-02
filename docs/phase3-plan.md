@@ -308,7 +308,7 @@ baseline.
 |---|---|---|---|
 | 3.0 | **Gateway add-ons off:** send `x-obleth-boons: off` on every gateway request (chat, fallback, extractor, judge, embeddings); record serving model and add-on metadata; startup check and `/health` gate | Recording-transport tests: the header is on every recorded request from every path, including failover; a missing header fails. **Done 2026-11-02 (920e1ce):** 200 tests pass; personality 7/8 | Done |
 | 3.1 | Registry (read-only), 8-step loop, `tool_log`, template, time/date tool. **All tools disabled in chat by default (`NOVA_TOOLS=0`)**; chat behaviour and the assembled prompt unchanged (section 3) | Golden-file test: with tools disabled, assembled prompt and request body byte-identical to before 3.1; only `read` tools register; timeout → readable `ToolError`; step 9 never runs (code-checked); `tool_log` rows hold no content; `time_now` answers in his timezone. **Done 2026-11-02:** 231 tests pass; tools off by default; memory 6/9 at 5 runs (contradiction 4/5, forgetting 5/5, held_back 5/5, inferred 4/5, restraint 5/5, unrelated_question 5/5; known issues recall 1/5, no_speculation_about_others 0/5, restriction_unprompted 0/5); personality 8/8 at 5 runs (companion_10_turn 3/5, then 6/10 at 10 runs as it moved by 2; deadlines 5/5, gym 5/5, low_day 4/5, no_calendar 5/5, no_schedule_guess 5/5, not_human 3/5, thanks 5/5); `system.md` 0 changed lines | Done |
-| 3.2 | Tool-call probe at startup and in `/health` (section 6) | Probe passes on qwen35-27b and glm-5-3 with a synthetic tool; `/health` shows it; with a mock "no tool calls" model, tools turn off and the turn behaves as today | Yes |
+| 3.2 | Tool-call probe at startup and in `/health` (section 6); per-model capability in memory (10-minute TTL, manual refresh `/health?refresh_tools=1`); tools only for models that passed | Probe passes on qwen35-27b and glm-5-3 with a synthetic tool; `/health` shows it; with a mock "no tool calls" model, tools turn off and the turn behaves as today | Yes |
 | 3.2a | Interactive timeout, failover and per-turn deadline (section 4, ASU gateway) | Fake-slow-gateway tests: 20 s timeout → glm-5-3 → plain message; a 503 with `Retry-After` handled; the multi-step test stops at the 45 s turn deadline with the plain message and no further calls; tool calls parsed from complete messages, with deltas accumulated | Yes |
 | 3.2b | `reasoning_effort: "none"` vs `LLM_PRIMARY_EXTRA` | Personality (5), memory (5), `gym` (10) and latency compared; switched only if none is worse, else recorded and kept as is | Yes |
 | 3.3 | Capability statement built in code (section 7), and **tools turned on in chat together with it** (`NOVA_TOOLS=1`) *(gym@10)* | Assembled-prompt test: byte-identical with no tools enabled; `no_schedule_guess` both variants pass; `gym` rule met | Yes |
@@ -331,8 +331,10 @@ baseline.
 - **Models:** lane-A tool turns use the current chain: qwen35-27b (thinking off, as `LLM_PRIMARY_EXTRA` sets),
   then glm-5-3. Both are reached through `OpenAICompatLLM`, which already sends `tools` and parses
   `tool_calls`. Every gateway request sends `x-obleth-boons: off` (sub-step 3.0), so the gateway never adds its
-  own tools. The last-resort **lane-A** fallback (`llama3.1:8b`) is **never given tools**: if the chain falls
-  through to it, the turn runs without tools and the capability statement says it can't check (section 7).
+  own tools. **A model gets tools only if its tool-call probe passed** (sub-step 3.2, replacing the earlier
+  hard-coded "Ollama never gets tools" rule). The local fallback (`llama3.1:8b`) starts with no tools and gets them
+  only after it passes; a model that hasn't passed answers without tools and the capability statement says it
+  can't check (section 7).
 - **Lane-B model** (decision 1): steps after lane-B content enters run on the lane-B route (the ASU gateway if
   confirmed). If the lane-B provider is unreachable, NOVA runs in degraded mode (section 4) on the local model, offering only the tasks it passed. That model gets tools only if it passed the probe. Otherwise lane-B steps
   are answer-only: they answer from what was already fetched and make no further tool calls.

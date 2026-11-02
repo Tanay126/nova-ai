@@ -237,7 +237,7 @@ def test_max_steps_stops_at_8_and_never_makes_a_9th_call():
     llm = ScriptedLLM([ask()])  # always asks for another tool call
     logged = []
     res = run(run_loop(llm, [{"role": "user", "content": "hi"}], reg, ["lookup"], CTX,
-                       lambda step, o: logged.append(step)))
+                       lambda step, o: logged.append(step), capable=always))
     assert len(llm.calls) == MAX_STEPS == 8  # step 9 never runs
     assert len(ran) == 7 and logged == [1, 2, 3, 4, 5, 6, 7]  # the 8th call's tool request isn't run
     assert res.stopped_at_limit and res.reply.text == STEP_LIMIT_REPLY and res.steps == 8
@@ -250,7 +250,7 @@ def test_loop_feeds_results_back_and_keeps_the_callers_messages_unchanged():
     final = LLMReply(text="Done.", input_tokens=5, output_tokens=1, provider="fake", model="fake-1")
     llm = ScriptedLLM([ask(args={"query": ARG_CANARY}), final])
     messages = [{"role": "user", "content": "look it up"}]
-    res = run(run_loop(llm, messages, reg, ["lookup"], CTX, lambda s, o: None))
+    res = run(run_loop(llm, messages, reg, ["lookup"], CTX, lambda s, o: None, capable=always))
     assert res.reply.text == "Done." and res.steps == 2 and res.tool_calls == 1
     second = llm.calls[1]["messages"]
     assert [m["role"] for m in second] == ["user", "assistant", "tool"]
@@ -259,16 +259,23 @@ def test_loop_feeds_results_back_and_keeps_the_callers_messages_unchanged():
     assert llm.calls[0]["tools"][0]["function"]["name"] == "lookup"
 
 
-def test_the_local_ollama_fallback_is_never_given_tools():
+async def always(model):
+    return True
+
+
+def test_a_model_whose_probe_failed_is_never_given_tools():
     reg = Registry()
     reg.register(make_tool(canary_fn))
     primary = ScriptedLLM([LLMError("primary down")])
     local = ScriptedLLM([LLMReply(text="Plain answer.", provider="ollama", model="llama3.1:8b")],
                         provider="ollama", model="llama3.1:8b")
+
+    async def only_primary(m):
+        return m is primary
     res = run(run_loop(FallbackLLM(primary, local), [{"role": "user", "content": "hi"}], reg, ["lookup"], CTX,
-                       lambda s, o: None))
+                       lambda s, o: None, capable=only_primary))
     assert res.reply.text == "Plain answer." and local.calls[0]["tools"] is None
-    assert primary.calls[0]["tools"] is not None
+    assert primary.calls[0]["tools"] is not None and res.tools_disabled == "every tool-capable model failed"
 
 
 # --- whole turns through the recording gateway -------------------------------------------------------------------
@@ -291,6 +298,10 @@ class ToolGateway:
                                                       for i in range(len(body["input"]))]})
         if body.get("response_format"):  # the extractor
             return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"ops": []})}}]})
+        if any(t["function"]["name"] == "get_probe_value" for t in body.get("tools") or []):
+            self.requests[-1]["probe"] = True  # the 3.2 tool-call probe: answer it well-formed
+            return httpx.Response(200, json={"choices": [{"message": {"content": "", "tool_calls": [
+                {"id": "p1", "type": "function", "function": {"name": "get_probe_value", "arguments": "{}"}}]}}]})
         step = self.script[model].pop(0) if self.script.get(model) else "answer"
         if step == "fail":
             return httpx.Response(500, text="model server error")
@@ -338,7 +349,7 @@ def test_loop_requests_send_addons_off_including_failover_restart(tools_on):
     gw = ToolGateway({PRIMARY: ["tool", "fail"], FALLBACK: ["tool", "answer"]})
     r, store = _turn(gw)
     chat = [(q["model"], bool(q["tools"])) for q in gw.requests
-            if q["path"].endswith("/chat/completions") and q["model"] in (PRIMARY, FALLBACK)]
+            if q["path"].endswith("/chat/completions") and q["model"] in (PRIMARY, FALLBACK) and not q.get("probe")]
     # primary: step 1 asks for the tool, step 2 fails; the turn restarts from step 1 on glm-5-3
     assert chat == [(PRIMARY, True), (PRIMARY, True), (FALLBACK, True), (FALLBACK, True)]
     assert {q["model"] for q in gw.requests} >= {PRIMARY, FALLBACK, BACKGROUND, EMBED}
@@ -372,7 +383,7 @@ def test_tool_log_never_holds_result_content_or_free_text_args(tools_on):
 def test_extractor_never_receives_tool_output(tools_on):
     gw = ToolGateway({PRIMARY: ["tool", "answer"]})
     _turn(gw)
-    second_chat = [q for q in gw.requests if q["model"] == PRIMARY][1]
+    second_chat = [q for q in gw.requests if q["model"] == PRIMARY and not q.get("probe")][1]
     assert RESULT_CANARY.encode() in second_chat["content"]  # the model did get the result
     extractor = [q for q in gw.requests if q["model"] == BACKGROUND]
     embeds = [q for q in gw.requests if q["path"].endswith("/embeddings")]

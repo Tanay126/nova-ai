@@ -6,16 +6,20 @@
   later turn, never shown to the extractor (it sees his message and the final reply only).
 - Each call is logged to tool_log as a redacted summary (tools/registry.py). Results are never logged.
 - The loop doesn't switch models mid-turn: if a model fails partway, the whole turn restarts from step 1 on the
-  next model in the fallback chain, so one turn never mixes two models' tool formats. The local Ollama fallback is
-  never given tools: if the chain reaches it, it answers the original messages without tools.
+  next model in the fallback chain, so one turn never mixes two models' tool formats.
+- A model gets tools only if its tool-call probe passed (app/probe.py, sub-step 3.2). If the primary can't call
+  tools, the turn goes to the next model in the chain that can. If none can, tools are disabled for this turn: the
+  chain answers the original messages without tools and the result says why. Models that can't call tools still
+  answer without tools if every tool-capable model fails.
 """
 import json
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Awaitable, Callable
 
 from opentelemetry.trace import Status, StatusCode
 
-from app.llm import LLM, FallbackLLM, LLMError, LLMReply
+from app import probe
+from app.llm import LLM, LLMError, LLMReply
 from app.telemetry import tracer
 from tools.registry import Registry, ToolContext, ToolOutcome, run_tool
 
@@ -31,33 +35,53 @@ class LoopResult:
     tool_calls: int = 0  # tool calls run this turn, across restarts
     stopped_at_limit: bool = False
     restarts: int = 0
+    tools_disabled: str = ""  # why this turn ran without tools, if it did
     outcomes: list[ToolOutcome] = field(default_factory=list, repr=False)  # tests only; never logged as is
 
 
+NO_TOOL_MODEL = "no chat model passed the tool-call probe"
+
+
 async def run_loop(llm: LLM, messages: list[dict], registry: Registry, names: list[str], ctx: ToolContext,
-                   log: Callable[[int, ToolOutcome], None]) -> LoopResult:
-    """Answer `messages`, letting the model call the tools in `names`. Raises LLMError only if every model in the
-    chain fails."""
-    chain = list(llm.chain) if isinstance(llm, FallbackLLM) else [llm]
+                   log: Callable[[int, ToolOutcome], None],
+                   capable: Callable[[LLM], Awaitable[bool]] = probe.can_call_tools) -> LoopResult:
+    """Answer `messages`, letting a model that passed the probe call the tools in `names`. Raises LLMError only if
+    every model in the chain fails."""
+    chain = probe.chain_of(llm)
     schemas = registry.schemas(names)
     totals = {"in": 0, "out": 0, "tools": 0}
     outcomes: list[ToolOutcome] = []
-    errors = []
-    for attempt, model in enumerate(chain):
-        if getattr(model, "provider", "") == "ollama":  # last-resort local model: never given tools
-            try:
-                reply = await model.chat(messages)
-            except LLMError as e:
-                errors.append(str(e))
-                continue
-            totals["in"] += reply.input_tokens
-            totals["out"] += reply.output_tokens
-            return _result(reply, totals, 1, False, attempt, outcomes)
+    errors, plain, tried = [], [], 0
+    for model in chain:
+        if not await capable(model):  # unprobed-and-failing or failed probe: no tools for this model
+            plain.append(model)
+            continue
         try:
-            return await _one_model(model, messages, registry, names, schemas, ctx, log, totals, outcomes, attempt)
+            return await _one_model(model, messages, registry, names, schemas, ctx, log, totals, outcomes, tried)
         except LLMError as e:
             errors.append(str(e))
+            tried += 1
+    if not tried:  # nobody can call tools: tools are off for this turn, and the answer is exactly a tools-off call
+        reply = await llm.chat(messages)
+        res = _result(reply, _add(totals, reply), 1, False, 0, outcomes)
+        res.tools_disabled = NO_TOOL_MODEL
+        return res
+    for model in plain:  # every tool-capable model failed: answer without tools
+        try:
+            reply = await model.chat(messages)
+        except LLMError as e:
+            errors.append(str(e))
+            continue
+        res = _result(reply, _add(totals, reply), 1, False, tried, outcomes)
+        res.tools_disabled = "every tool-capable model failed"
+        return res
     raise LLMError(" Then: ".join(errors))
+
+
+def _add(totals: dict, reply: LLMReply) -> dict:
+    totals["in"] += reply.input_tokens
+    totals["out"] += reply.output_tokens
+    return totals
 
 
 async def _one_model(model: LLM, messages, registry, names, schemas, ctx, log, totals, outcomes,

@@ -4,6 +4,7 @@ import os
 os.environ["DB_PATH"] = ":memory:"
 os.environ["TRACES_PATH"] = ""
 os.environ["ADDON_CHECK"] = "0"  # no startup call to the real gateway's /models from tests
+os.environ["TOOL_PROBE"] = "0"  # no startup or /health tool-call probe against real models from tests
 
 
 import pytest  # noqa: E402
@@ -13,5 +14,7 @@ import pytest  # noqa: E402
 def _fresh_settings():
     """Tests that change env vars must not leak cached settings into the next test."""
     yield
+    from app import probe
     from app.config import get_settings
     get_settings.cache_clear()
+    probe.reset()  # probe results are per process; no test sees another's

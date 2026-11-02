@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from app import addons, memory_page
+from app import addons, memory_page, probe
 from app.agent import handle_turn
 from app.config import get_settings
 from app.deps import get_memory, get_store
@@ -26,6 +26,11 @@ init_tracing(settings.app_name, settings.traces_path)
 async def lifespan(_: FastAPI):
     if settings.addon_check and settings.llm_provider == "asu":
         addons.STATUS = await addons.check(settings)  # logs a warning per model with an active add-on
+    if settings.tool_probe:
+        try:
+            await probe.refresh(app.dependency_overrides.get(get_llm, get_llm)())  # never raises
+        except LLMError:
+            pass  # a misconfigured model is reported by /health, not fatal at startup
     yield
 
 
@@ -50,19 +55,36 @@ class ChatOut(BaseModel):
 
 
 @app.get("/health")
-def health():
+async def health(refresh_tools: bool = False, llm: LLM = Depends(get_llm)):
     now = datetime.now(ZoneInfo(settings.timezone))
     ok, gateway_addons = addons.health()
+    tools = await _tools_health(llm, refresh_tools)
+    status = "fail" if not ok else ("degraded" if tools["state"] == "degraded" else "ok")
     body = {
-        "status": "ok" if ok else "fail",
+        "status": status,
         "name": settings.app_name,
         "version": settings.version,
         "provider": settings.llm_provider,
         "kill_switch": settings.kill_switch,
         "time": now.isoformat(timespec="seconds"),
         "gateway_addons": gateway_addons,
+        "tools": tools,
     }
     return body if ok else JSONResponse(body, status_code=503)
+
+
+async def _tools_health(llm: LLM, refresh: bool) -> dict:
+    """Capability map (model, tools_ok, age, reason; never content). Probes are refreshed when older than the TTL,
+    or on ?refresh_tools=1. Degraded when tools are on and no model passed; never failing when tools are off."""
+    s = get_settings()
+    if s.tool_probe:
+        await probe.refresh(llm, force=refresh)
+    models = probe.capability_map(llm)
+    if not s.nova_tools:
+        state = "off"
+    else:
+        state = "ok" if any(m["tools_ok"] for m in models) else "degraded"
+    return {"enabled": s.nova_tools, "state": state, "ttl_s": int(probe.PROBE_TTL_S), "models": models}
 
 
 @app.post("/chat", response_model=ChatOut)
