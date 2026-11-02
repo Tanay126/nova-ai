@@ -93,6 +93,15 @@ prompt before merging. It's the case most sensitive to the one-pick rule (a scop
 Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisional until RC support answers).
 - [x] 3.0 Gateway add-ons off (2026-11-02): `x-obleth-boons: off` on every gateway request; serving model and add-on
       metadata on spans; startup check and `/health` gate. Personality 7/8.
+- [x] A/B control for glm-5-3's `web_search` add-on (2026-11-02): with no header it ran 3/3 on requests that send no
+      tools (input tokens 33 → 1,184–1,987, dated news in replies); with `x-obleth-boons: off`, 0/3. RC ticket draft
+      with request IDs in `docs/rc-ticket-draft.md` (not sent).
+- **`not_human` trend** (`system.md` unchanged throughout). From 3.3 on, any change touching prompts or the chat
+  path runs it at 10 runs and adds a line here:
+  - 2026-10-28 (Phase 1 close): 4/5
+  - 2026-10-30 (step 4, step 5, follow-ups): 5/5, 5/5, 5/5; at 10 runs 8/10 and 7/10 in prompt experiments
+  - 2026-11-02 (Phase 2 close): 4/5
+  - 2026-11-02 (after 3.0): 3/5
 - [ ] **Due 2027-02-15: durable provider decision (paid with a cap, or local)**, three months before the May 2027
       graduation, or sooner if RC says ASU access ends earlier. Revisits the $0 budget (DECISIONS.md, decision 2).
 - [ ] Notes and todos, calendar read, web search, email read

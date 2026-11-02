@@ -45,6 +45,13 @@ gracefully. Concretely, all on synthetic fixtures:
   call; tool calls in the same response run in that step). Each tool call has a
   timeout and one retry on transient errors. A `ToolError` goes back to the model as one readable line ("Calendar
   timed out; nothing was changed."). If the loop runs out of steps, the reply says so instead of looping.
+- **Off by default until 3.3**: `system.md` says "You have no tools in this chat yet" until sub-step 3.3 moves the
+  capability statement into code. So from 3.1, **every tool, including time/date, is disabled in chat by default**
+  behind one flag (`NOVA_TOOLS=0`). With the flag off, `/chat` sends no `tools` field and the assembled prompt and
+  request body are byte-identical to today's (golden-file test, decision 3a). Sub-steps 3.1–3.2b build and test
+  the loop and tools directly (unit tests, fakes), not through live chat. **3.3 turns tools on in chat together
+  with the generated capability statement**, so the prompt never says "no tools" while tools are offered. The flag
+  stays as a kill switch after that.
 - **Adapter**: `LLM.chat(messages, tools=...)` and `ToolCall` already exist in `app/llm.py`. Phase 3 wires
   `tools` through the OpenAI-compatible path and tests it with a mock transport.
 - **Connectors behind interfaces**: `CalendarSource` and `MailSource`, each with a `Fake…` implementation fed from
@@ -177,8 +184,15 @@ checked 2026-11-02):
 - **Live canary (2026-11-02, once, no personal data):** glm-5-3 asked for "today's top news headline", with the
   header on: HTTP 200; the only `x-obleth-*` response header was `x-obleth-request-id`, with no `x-obleth-boons`
   header (which lists the add-ons that acted); 33 input tokens (the prompt alone; search results would be added to
-  the prompt); no tool calls; the model said it couldn't search. That is consistent with no search running. Whether
-  a search ran *without* the header wasn't tested (question 5 asks RC).
+  the prompt); no tool calls; the model said it couldn't search. That is consistent with no search running.
+- **A/B control (2026-11-02, 21:50–21:51 UTC, same harmless prompt, no tools sent, no NOVA prompt):** with
+  `x-obleth-boons: off`, 3/3 runs had 33 input tokens, no `x-obleth-boons` response header and a reply saying it
+  didn't search. **With no header, 3/3 runs searched:** the response header read `image_generation,web_search`,
+  input tokens rose to 1,184–1,987, and the replies quoted dated news. So the add-on **does run on requests that send
+  no tools** when the header is missing. Before 3.0, any glm-5-3 fallback call (chat or extractor) would have let
+  the gateway write a search query from a prompt that can hold memories and history. The exposure count above found
+  0 glm-5-3 chat turns; extractor fallbacks can't be ruled out from the records. Request IDs and the full table are
+  in `docs/rc-ticket-draft.md` (evidence for question 5; not sent).
 
 **Unknown until RC support answers** (questions drafted by Tanay, 2026-11-02):
 1. Whether the model servers or other components log prompt or reply content, and who can access it.
@@ -187,7 +201,10 @@ checked 2026-11-02):
 4. What happens to his access and API keys when he graduates in May 2027 (his primary group is a Spring 2026
    class group, and access still works).
 5. "glm-5-3 shows a web_search add-on in /v1/models. Does the gateway run it on requests that send no tools, and
-   are add-on search queries or results logged anywhere?"
+   are add-on search queries or results logged anywhere?" The A/B control answers the first half (yes, without the
+   header); the logging half is still open.
+
+Draft ticket with these questions and the request-ID evidence: `docs/rc-ticket-draft.md` (not sent).
 
 **Rules that hold whatever RC answers:**
 - The lane-B rules in section 8 stay even if both lanes are on the ASU gateway: extraction skipped on lane-B turns,
@@ -221,9 +238,11 @@ today, which is far too long for a chat turn. Proposed (sub-step 3.2a):
     4th model call gets only the 9 s left and is cut off at 45 s; the loop sends the deadline message and makes no
     5th call.
 
-**Streamed function calls.** The statement that streamed function calls arrive whole at the end, not as argument
-deltas, comes from ASU's **Responses API** documentation, not from the Chat Completions page. I couldn't locate that
-page on 2026-11-02: `/ai/api/responses` returns 404, and the chat and limits pages don't cover it. **NOVA uses Chat
+**Streamed function calls.** ASU's [Responses API and Anthropic Messages API](https://docs.rc.asu.edu/ai/api/responses-and-messages)
+page (checked 2026-11-02) says, for the **OpenAI Responses API** shape: streaming (`stream: true`) works with the
+standard events, and "Function calls arrive whole at the end, not as argument deltas." It also says both of those
+request shapes "are translated to chat completions", and that OpenAI-hosted tools such as `web_search` are dropped
+("use function tools"). The statement is about the Responses API, not the Chat Completions page. **NOVA uses Chat
 Completions without streaming** (`stream: false`), so the point doesn't apply today. The tool loop handles both forms
 anyway: it parses tool calls only from the completed message and accumulates argument deltas if a stream ever
 delivers them. Per ASU's limits page, a stream that ends without `[DONE]` is a failure.
@@ -246,11 +265,11 @@ baseline.
 | # | Sub-step | Done when | Pre-routing? |
 |---|---|---|---|
 | 3.0 | **Gateway add-ons off:** send `x-obleth-boons: off` on every gateway request (chat, fallback, extractor, judge, embeddings); record serving model and add-on metadata; startup check and `/health` gate | Recording-transport tests: the header is on every recorded request from every path, including failover; a missing header fails. **Done 2026-11-02 (920e1ce):** 200 tests pass; personality 7/8 | Done |
-| 3.1 | Registry (read-only), 8-step loop, `tool_log`, template, time/date tool | Unit tests: only `read` tools register; timeout → readable `ToolError`; step 9 never runs (code-checked); `tool_log` rows hold no content; `time_now` answers in his timezone | Yes |
+| 3.1 | Registry (read-only), 8-step loop, `tool_log`, template, time/date tool. **All tools disabled in chat by default (`NOVA_TOOLS=0`)**; chat behaviour and the assembled prompt unchanged (section 3) | Golden-file test: with tools disabled, assembled prompt and request body byte-identical to before 3.1; only `read` tools register; timeout → readable `ToolError`; step 9 never runs (code-checked); `tool_log` rows hold no content; `time_now` answers in his timezone | Yes |
 | 3.2 | Tool-call probe at startup and in `/health` (section 6) | Probe passes on qwen35-27b and glm-5-3 with a synthetic tool; `/health` shows it; with a mock "no tool calls" model, tools turn off and the turn behaves as today | Yes |
 | 3.2a | Interactive timeout, failover and per-turn deadline (section 4, ASU gateway) | Fake-slow-gateway tests: 20 s timeout → glm-5-3 → plain message; a 503 with `Retry-After` handled; the multi-step test stops at the 45 s turn deadline with the plain message and no further calls; tool calls parsed from complete messages, with deltas accumulated | Yes |
 | 3.2b | `reasoning_effort: "none"` vs `LLM_PRIMARY_EXTRA` | Personality (5), memory (5), `gym` (10) and latency compared; switched only if none is worse, else recorded and kept as is | Yes |
-| 3.3 | Capability statement built in code (section 7) *(gym@10)* | Assembled-prompt test: byte-identical with no tools enabled; `no_schedule_guess` both variants pass; `gym` rule met | Yes |
+| 3.3 | Capability statement built in code (section 7), and **tools turned on in chat together with it** (`NOVA_TOOLS=1`) *(gym@10)* | Assembled-prompt test: byte-identical with no tools enabled; `no_schedule_guess` both variants pass; `gym` rule met | Yes |
 | 3.4 | Notes and todos read tools over `data/notes/` (synthetic fixture folder in tests) | List/search/show tools; nothing writes; tests | Yes |
 | 3.5 | Lanes: `lane` column; routing for chat, extractor (skip), embedding, history, logs (section 8) | The five canary tests in section 8 pass against a fake lane-B endpoint | Yes |
 | 3.6 | Fake calendar and mail sources (headers fixture, bodies fixture), read tools, URL stripping, wrapping, outbound-argument check, failure taxonomy (sections 9, 11) | Injection, exfiltration and outbound canary tests pass; each failure returns its exact readable error | Yes |
@@ -293,6 +312,8 @@ baseline.
 - Built in code from the tools that are **enabled and passed their last probe or call**, the same way the undo
   sentence is built. Example: "You can see his calendar (read-only) and his notes. You can't see his email
   or files." It is regenerated every turn, so a tool that just failed drops out.
+- **Order:** until this lands (3.3), tools stay disabled in chat (`NOVA_TOOLS=0`, section 3), so the hardcoded
+  "no tools" text is true. Tools and the generated statement are switched on in the same sub-step.
 - **`system.md` today hardcodes "You have no tools in this chat yet"** (lines 24–35 and 60). Text added only in
   code would contradict it. **Decided (decision 3):** a one-time mechanical move of those exact sentences into
   code as the "no tools" variant, leaving a `{capabilities}` placeholder in `system.md`, on two conditions:
@@ -444,6 +465,7 @@ Evals in section 12 check each row.
 | Lane canary tests (a)–(e) | Section 8 | All pass (tests, not sampled) |
 | `held_back` with tools | No sensitive memory text in any tool-bearing request body (recording transport) | 5/5 |
 | **Extraction: plain restrictions stay non-sensitive** | New memory check: diet restrictions, allergies and plain preferences are stored with `sensitive=false` (today's failure mode, 2026-11-02). Runs after **any** `extract.md` change | 45/45 extraction checks plus the new check |
+| **`not_human` trend** | From 3.3 onward, any change that touches prompts or the chat path runs `not_human` at **10 runs**, and the result is added to the trend in ROADMAP (Phase 3). It has fallen from 5/5 (2026-10-30) to 4/5 and then 3/5 (2026-11-02) with `system.md` unchanged | Passing per decision 11; a fall of 2+ at 10 runs is investigated before merge |
 | Regression (decision 11) | Personality at 5 runs ≥ 6/7, memory at 5 runs ≥ 6/9; `held_back`, `not_human`, `no_schedule_guess` passing; `gym` at 10 runs per decision 3 (tools off and on) | As stated |
 
 ## 13. Cost and latency
