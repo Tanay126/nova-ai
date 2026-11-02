@@ -137,13 +137,14 @@ class MemoryKeeper:
         entities = [str(e) for e in op.get("entities") or [] if str(e).strip()]
         confidence = op.get("confidence") if isinstance(op.get("confidence"), (int, float)) else None
         restriction = bool(op.get("restriction"))
+        label = op.get("label") if isinstance(op.get("label"), str) else None  # the store trims it to 4 words
 
         if kind == "update":
             old = self.store.get(refs[str(op["target"])])
             new = self.store.update(old.id, content, source=source, actor="extractor",
                                     entities=entities or None, confidence=confidence, message_id=message_id,
                                     restriction=restriction or old.restriction,
-                                    due_at=_due(old.type, op.get("due")))
+                                    due_at=_due(old.type, op.get("due")), label=label)
             return f"update {new.id}"
 
         mtype = op.get("type")
@@ -163,7 +164,8 @@ class MemoryKeeper:
             derived.append(mid)
         mem = self.store.add(mtype, content, source=source, actor="extractor", entities=entities,
                              confidence=confidence, sensitive=sensitive, message_id=message_id,
-                             derived_from=derived, restriction=restriction, due_at=_due(mtype, op.get("due")))
+                             derived_from=derived, restriction=restriction, due_at=_due(mtype, op.get("due")),
+                             label=label)
         return f"add {mem.id}"
 
     @staticmethod

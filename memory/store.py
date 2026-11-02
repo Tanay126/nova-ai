@@ -14,6 +14,8 @@ Rules this enforces (see the nova-builder memory reference and DECISIONS.md):
 - Making a memory sensitive encrypts every stored version of its text (earlier versions in the change
   history included) and deletes their vectors. Making one non-sensitive needs an explicit confirmation,
   because its text will then go to the gateway for embedding and in chat. Undo never flips the flag.
+- Each memory can carry a short label (at most LABEL_MAX_WORDS words) used to name it back to him; without one,
+  its first words stand in. A sensitive memory's label is encrypted like its text and wiped by purge().
 - Sensitive memories are never embedded. Each vector is stored with the ID of the model that made it,
   and searches only compare vectors from the same model (sqlite-vec, brute force: fine at this size).
 """
@@ -51,6 +53,7 @@ CREATE TABLE IF NOT EXISTS memories (
     source_message_id INTEGER,                 -- the conversation turn it came from
     restriction       INTEGER NOT NULL DEFAULT 0,  -- diet, allergy, can't/won't: kept in his words
     due_at            TEXT,                    -- commitments only: local 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM'
+    label             TEXT,                    -- at most LABEL_MAX_WORDS words naming it; a Fernet token when sensitive
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL
 );
@@ -77,8 +80,9 @@ CREATE TABLE IF NOT EXISTS memory_log (
 );
 """
 # Columns added after the first release; created on older databases at startup.
-LATER_COLUMNS = {"memories": {"restriction": "INTEGER NOT NULL DEFAULT 0", "due_at": "TEXT"},
+LATER_COLUMNS = {"memories": {"restriction": "INTEGER NOT NULL DEFAULT 0", "due_at": "TEXT", "label": "TEXT"},
                  "memory_log": {"flag": "TEXT"}}
+LABEL_MAX_WORDS = 4  # a short name for a memory, used where it's named back to him (the forget reply)
 GATEWAY_WARNING = ("Making this memory non-sensitive means its text will be sent to the gateway for embedding "
                    "and in chat. Confirm to go ahead.")
 
@@ -104,11 +108,26 @@ class Memory:
     due_at: str | None = None
     created_at: str = ""
     updated_at: str = ""
+    label: str | None = None  # as stored (the extractor's); None for memories from before labels or without one
 
     @property
     def held_back(self) -> bool:
         """Kept out of chat until sensitive-data routing is decided (DECISIONS.md, 2026-10-28)."""
         return self.sensitive
+
+    @property
+    def short_label(self) -> str:
+        """The stored label, or else the first LABEL_MAX_WORDS words of the content. Sensitive like the text."""
+        return self.label or clean_label(self.content) or ""
+
+
+def clean_label(text: str | None) -> str | None:
+    """At most LABEL_MAX_WORDS whole words, with no trailing ellipsis or punctuation. None if nothing is left."""
+    words = str(text or "").replace("…", " ").split()[:LABEL_MAX_WORDS]
+    label = " ".join(words).rstrip(" .,;:!?-–—\"'")
+    while label.endswith(".."):
+        label = label.rstrip(".")
+    return label or None
 
 
 def _now() -> str:
@@ -155,27 +174,30 @@ class MemoryStore:
     def add(self, type: str, content: str, *, source: str, actor: str, entities: list[str] | None = None,
             confidence: float | None = None, sensitive: bool = False, message_id: int | None = None,
             derived_from: list[str] | None = None, restriction: bool = False,
-            due_at: str | None = None) -> Memory:
+            due_at: str | None = None, label: str | None = None) -> Memory:
         for parent in derived_from or []:
             self.get(parent)  # must exist
         mem_id = self._insert(type, content, source, entities or [], confidence, sensitive, None, message_id,
-                              derived_from=derived_from or [], restriction=restriction, due_at=due_at)
+                              derived_from=derived_from or [], restriction=restriction, due_at=due_at, label=label)
         self._log("add", mem_id, actor, message_id)
         return self.get(mem_id)
 
     def update(self, old_id: str, content: str, *, source: str, actor: str, entities: list[str] | None = None,
                confidence: float | None = None, message_id: int | None = None, restriction: bool | None = None,
-               due_at: str | None = None) -> Memory:
+               due_at: str | None = None, label: str | None = None) -> Memory:
         """Replace an active memory with a new one that supersedes it. The old one keeps its history.
 
-        `restriction` and `due_at` carry over from the old memory unless given.
+        `restriction` and `due_at` carry over from the old memory unless given. The label carries over only when
+        the content is unchanged (a confirm); new content without a label falls back to its first words.
         """
         old = self._require(old_id, "active")
         with self.conn:
             new_id = self._insert(old.type, content, source, old.entities if entities is None else entities,
                                   confidence, old.sensitive, old_id, message_id, derived_from=old.derived_from,
                                   restriction=old.restriction if restriction is None else restriction,
-                                  due_at=old.due_at if due_at is None else due_at, commit=False)
+                                  due_at=old.due_at if due_at is None else due_at,
+                                  label=label if label is not None else
+                                  (old.label if content.strip() == old.content else None), commit=False)
             # memories derived from the old version now hang off the new one
             for child in self._children(old_id):
                 ids = [new_id if d == old_id else d for d in child.derived_from]
@@ -255,7 +277,7 @@ class MemoryStore:
         with self.conn:
             new_id = self._insert(old.type, old.content, old.source, old.entities, old.confidence, sensitive,
                                   old.id, None, derived_from=old.derived_from, restriction=old.restriction,
-                                  due_at=old.due_at, commit=False)
+                                  due_at=old.due_at, label=old.label, commit=False)
             for child in self._children(old.id):
                 ids = [new_id if d == old.id else d for d in child.derived_from]
                 self.conn.execute("UPDATE memories SET derived_from = ? WHERE id = ?", (json.dumps(ids), child.id))
@@ -310,7 +332,7 @@ class MemoryStore:
             (cutoff,)).fetchall()
         with self.conn:
             for r in rows:
-                self.conn.execute("UPDATE memories SET content = '', entities = '[]', entity_keys = '[]' "
+                self.conn.execute("UPDATE memories SET content = '', entities = '[]', entity_keys = '[]', label = NULL "
                                   "WHERE id = ?", (r["id"],))
                 self.conn.execute("DELETE FROM memory_embeddings WHERE memory_id = ?", (r["id"],))
                 self._log("purge", r["id"], "system", None, commit=False)
@@ -395,7 +417,7 @@ class MemoryStore:
     # --- internals --------------------------------------------------------
 
     def _insert(self, type, content, source, entities, confidence, sensitive, supersedes, message_id,
-                derived_from=(), restriction=False, due_at=None, commit=True) -> str:
+                derived_from=(), restriction=False, due_at=None, label=None, commit=True) -> str:
         if type not in TYPES:
             raise MemoryStoreError(f"Unknown memory type '{type}'. Use one of {sorted(TYPES)}.")
         if source not in SOURCES:
@@ -409,22 +431,26 @@ class MemoryStore:
         if source == "inferred":
             confidence = min(confidence, INFERRED_MAX_CONFIDENCE)  # never a fact until he confirms it
         ents = [e.strip() for e in entities if e.strip()]
-        stored_content, stored_ents, keys = content, json.dumps(ents), []
+        label = clean_label(label)
+        stored_content, stored_ents, stored_label, keys = content, json.dumps(ents), label, []
         if sensitive:
             if not self._fernet:
                 raise MemoryStoreError("MEMORY_KEY isn't set, so a sensitive memory can't be encrypted. "
                                        "Refusing to store it in plaintext.")
             stored_content = self._fernet.encrypt(content.encode()).decode()
             stored_ents = self._fernet.encrypt(stored_ents.encode()).decode()
+            if label:
+                stored_label = self._fernet.encrypt(label.encode()).decode()
             keys = [self._entity_key(e) for e in ents]
         mem_id = uuid.uuid4().hex
         now = _now()
         self.conn.execute(
             "INSERT INTO memories (id, type, content, entities, entity_keys, source, confidence, sensitive, "
-            "supersedes, derived_from, source_message_id, restriction, due_at, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "supersedes, derived_from, source_message_id, restriction, due_at, label, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (mem_id, type, stored_content, stored_ents, json.dumps(keys), source, confidence, int(sensitive),
-             supersedes, json.dumps(list(derived_from)), message_id, int(bool(restriction)), due_at, now, now))
+             supersedes, json.dumps(list(derived_from)), message_id, int(bool(restriction)), due_at, stored_label,
+             now, now))
         if commit:
             self.conn.commit()
         return mem_id
@@ -468,11 +494,12 @@ class MemoryStore:
         row = self._row(mem_id)
         if not row["sensitive"] and row["content"]:
             ents = json.loads(row["entities"])
+            label = self._fernet.encrypt(row["label"].encode()).decode() if row["label"] else None
             self.conn.execute(
-                "UPDATE memories SET content = ?, entities = ?, entity_keys = ?, sensitive = 1 WHERE id = ?",
+                "UPDATE memories SET content = ?, entities = ?, entity_keys = ?, label = ?, sensitive = 1 WHERE id = ?",
                 (self._fernet.encrypt(row["content"].encode()).decode(),
                  self._fernet.encrypt(row["entities"].encode()).decode(),
-                 json.dumps([self._entity_key(e) for e in ents]), mem_id))
+                 json.dumps([self._entity_key(e) for e in ents]), label, mem_id))
         self.conn.execute("DELETE FROM memory_embeddings WHERE memory_id = ?", (mem_id,))
 
     def _children(self, mem_id: str) -> list[Memory]:
@@ -485,14 +512,15 @@ class MemoryStore:
         return hmac.new(self._hash_key, name.strip().lower().encode(), hashlib.sha256).hexdigest()[:32]
 
     def _to_memory(self, row: sqlite3.Row) -> Memory:
-        content, ents = row["content"], row["entities"]
+        content, ents, label = row["content"], row["entities"], row["label"]
         if row["sensitive"] and content:
             if not self._fernet:
-                content, ents = "(encrypted; MEMORY_KEY not set)", "[]"
+                content, ents, label = "(encrypted; MEMORY_KEY not set)", "[]", None
             else:
                 try:
                     content = self._fernet.decrypt(content.encode()).decode()
                     ents = self._fernet.decrypt(ents.encode()).decode()
+                    label = self._fernet.decrypt(label.encode()).decode() if label else None
                 except InvalidToken as e:
                     raise MemoryStoreError("MEMORY_KEY doesn't match the key these memories were "
                                            "encrypted with.") from e
@@ -502,4 +530,4 @@ class MemoryStore:
                       derived_from=json.loads(row["derived_from"]),
                       source_message_id=row["source_message_id"], restriction=bool(row["restriction"]),
                       due_at=row["due_at"], created_at=row["created_at"],
-                      updated_at=row["updated_at"])
+                      updated_at=row["updated_at"], label=label)

@@ -22,6 +22,8 @@ Rules:
   exact words into "quote", character for character from his message. Never expand a label into an
   assumed list (don't turn "vegetarian" into "no meat or fish"), and never drop any part of what he said.
 - One clear sentence per memory, about him in the third person ("Is vegetarian.", "His sister is Ava.").
+- "label": a name for the memory in at most 4 words, no trailing "...", e.g. "vegetarian", "sister Ava",
+  "gym Tuesdays at 7". Give one with every add and update.
 - A new fact that contradicts an existing memory: "update" that memory. Never keep both.
 - He asks you to forget something: "forget" every memory it covers. Memories derived only from those
   are removed automatically.
@@ -39,9 +41,9 @@ Rules:
 Answer only with JSON, no prose:
 {"ops": [
   {"op": "add", "type": "profile|preference|person|commitment|episode|observation", "content": "...",
-   "source": "stated|inferred", "confidence": 1.0, "entities": ["..."], "sensitive": false,
+   "label": "...", "source": "stated|inferred", "confidence": 1.0, "entities": ["..."], "sensitive": false,
    "asked_to_remember": false, "restriction": false, "quote": "", "due": "", "derived_from": []},
-  {"op": "update", "target": "m2", "content": "...", "source": "stated", "entities": ["..."],
+  {"op": "update", "target": "m2", "content": "...", "label": "...", "source": "stated", "entities": ["..."],
    "restriction": false, "quote": "", "due": ""},
   {"op": "forget", "target": "m4"},
   {"op": "delete", "target": "m5"}

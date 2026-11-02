@@ -162,7 +162,7 @@ def test_forget_runs_before_the_reply_and_the_reply_is_told_what_went(monkeypatc
     system = chat.calls[0][0]["content"]
     assert "Just now you forgot 3 memories" in system
     assert "undo it on the memory page for 7 days" in system  # the page is on, so undo is reachable
-    assert "(Lifts at the campus gym Monday, Wednesday and; Usually busy" in system  # labels: first 8 words
+    assert "(Lifts at the campus; Usually busy Monday, Wednesday;" in system  # no stored label: first 4 words
     assert "plus 1 private one" in system and "knee" not in system  # sensitive: counted, never named
     assert "Lifts at the campus gym" not in system.split("Relevant memories:")[1].split("This turn:")[0]  # not recalled
     assert r.forgot == 3 and r.reply == "Done, the gym stuff's gone."
@@ -197,10 +197,9 @@ def test_forget_only_reply_is_built_in_code(monkeypatch):
     mem, keeper, chat, log = _forget_setup([{"op": "forget", "target": "m3"}])
     r = _turn(keeper, chat, "forget my gym stuff")
     assert log == ["extract"] and chat.calls == []  # no model call for the reply
-    assert r.reply == ("Done, forgot 3 memories: Lifts at the campus gym Monday, Wednesday and; Usually busy "
-                       "Monday, Wednesday and Friday mornings; plus 1 private one. You can undo this on the memory "
-                       "page for 7 days.")
-    assert "Friday at 7am" not in r.reply  # labels cut at 8 words
+    assert r.reply == ("Done, forgot 3 memories: Lifts at the campus; Usually busy Monday, Wednesday; plus 1 private "
+                       "one. You can undo this on the memory page for 7 days.")
+    assert "gym Monday" not in r.reply and "…" not in r.reply  # fallback labels: 4 words, no ellipsis
     assert "knee" not in r.reply and "?" not in r.reply and r.forgot == 3
     assert (r.provider, r.model) == ("nova", "forget-confirmation")
 
@@ -238,9 +237,9 @@ def test_forget_reply_names_at_most_four_then_counts_the_rest(monkeypatch):
                      source="stated", actor="test") for i in range(1, 6)]
     knee = next(m for m in mem.active(include_sensitive=True) if m.sensitive)
     text, n = forget_reply(keeper, LearnResult(applied=["forget " + ",".join([m.id for m in extra] + [knee.id])]))
-    assert n == 6 and text.startswith("Done, forgot 6 memories: Day 1 of challenge week: went to the;")
+    assert n == 6 and text.startswith("Done, forgot 6 memories: Day 1 of challenge;")
     assert [f"Day {i} of" in text for i in range(1, 6)] == [True] * 4 + [False]  # 4 named
-    assert "made-up" not in text and "Ironbark" not in text  # labels cut at 8 words
+    assert "week" not in text and "Ironbark" not in text  # fallback labels cut at 4 words
     assert text.endswith("; and 1 more; plus 1 private one. You can undo this on the memory page for 7 days.")
     assert "knee" not in text and "?" not in text
 

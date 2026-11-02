@@ -31,7 +31,6 @@ ANOTHER_REQUEST = re.compile(
     r"is|are|tell|give|help|remind|make|find|show|let|add|plan|write|suggest|recommend)\b", re.I)
 LEARN_WAIT_S = 10.0  # how long a turn waits for earlier turns' learning before leaving those turns out
 MAX_LABELS = 4  # a forget reply names at most this many memories, then says "and N more"
-LABEL_WORDS = 8  # a forgotten memory is named by its first few words, enough to confirm without reciting it
 
 
 @dataclass
@@ -72,11 +71,11 @@ async def _learn(memory: MemoryKeeper, text: str, reply: str, message_id: int, s
 
 
 def _forgotten(memory: MemoryKeeper, learned: LearnResult) -> tuple[list[str], int]:
-    """What a forget request removed: labels (first LABEL_WORDS words) for non-sensitive memories, and how many
-    sensitive ones, which are never named."""
+    """What a forget request removed: short labels (at most 4 words) for non-sensitive memories, and how many
+    sensitive ones, which are never named (their labels are as sensitive as their text)."""
     ids = [i for a in learned.applied if a.startswith("forget ") for i in a.split(" ", 1)[1].split(",")]
     gone = [memory.store.get(i) for i in ids]
-    labels = [" ".join(m.content.rstrip(".").split()[:LABEL_WORDS]) for m in gone if not m.sensitive]
+    labels = [m.short_label for m in gone if not m.sensitive]
     return labels, sum(m.sensitive for m in gone)
 
 
