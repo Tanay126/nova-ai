@@ -19,14 +19,13 @@ the gateway keeps only metadata, not prompt or reply text, and that models run o
 What I observed (2026-11-02, about 21:50 UTC): I sent glm-5-3 the same prompt six times, with no tools. The prompt
 asked for today's top headline and invited a web search.
 - With the header x-obleth-boons: off (3 runs): 33 input tokens, no search, no x-obleth-boons response header.
-- Without the header (3 runs): 1,184 to 1,987 input tokens, response header x-obleth-boons:
-  image_generation,web_search, and replies quoting dated news.
-So the gateway appears to give glm-5-3 a search tool by default when no tools are sent. Request IDs:
-- with the header: 1b8e1877-e3ba-4307-9692-4ce72a6c92d6, b7e6329b-6278-4fa0-a7ad-efe88fc53296,
+  Request IDs: 1b8e1877-e3ba-4307-9692-4ce72a6c92d6, b7e6329b-6278-4fa0-a7ad-efe88fc53296,
   3e93f259-cec5-4347-ad82-c2c90552fa12
-- without the header: ebf0d03e-130b-49f6-8833-c05b07f0acb4, 552f9f40-8bfe-413a-9e60-d7d7542ebdd8,
-  c0d8e618-c6c2-4adc-b3be-d9a261c4f4e2
-The first earlier canary was b308adcd-eb60-4951-86bc-be5c06571bb0.
+- Without the header (3 runs): 1,184 to 1,987 input tokens, response header x-obleth-boons:
+  image_generation,web_search, and replies quoting dated news. Request IDs: ebf0d03e-130b-49f6-8833-c05b07f0acb4,
+  552f9f40-8bfe-413a-9e60-d7d7542ebdd8, c0d8e618-c6c2-4adc-b3be-d9a261c4f4e2
+So the gateway appears to give glm-5-3 a search tool by default when no tools are sent. An earlier call with the
+header on (about 20:15 UTC the same day) is b308adcd-eb60-4951-86bc-be5c06571bb0.
 Could you tell me what query the gateway builds from the prompt, whether those queries or results are logged
 anywhere, and whether add-ons can be disabled per key or model?
 
