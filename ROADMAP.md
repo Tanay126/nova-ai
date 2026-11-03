@@ -96,6 +96,11 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
 - [x] 3.1 Tool registry (read-only), 8-step loop, `tool_log` (redacted summaries), template, `time_now` (2026-11-02).
       Tools disabled in chat by default (`NOVA_TOOLS=0`) until 3.3; golden-file test proves a tools-off turn is
       byte-identical to before. 231 tests. memory 6/9 at 5 runs (contradiction 4/5, forgetting 5/5, held_back 5/5, inferred 4/5, restraint 5/5, unrelated_question 5/5; known issues recall 1/5, no_speculation_about_others 0/5, restriction_unprompted 0/5); personality 8/8 at 5 runs (companion_10_turn 3/5, then 6/10 at 10 runs as it moved by 2; deadlines 5/5, gym 5/5, low_day 4/5, no_calendar 5/5, no_schedule_guess 5/5, not_human 3/5, thanks 5/5).
+- [x] 3.2 Tool-call probe (2026-11-02): one synthetic request per chat model at startup and from `/health` (10-minute
+      TTL, `?refresh_tools=1`); tools only for models that pass; `/health` capability map, "degraded" when tools are
+      on and none pass. Live: qwen35-27b and glm-5-3 pass; Ollama not running, so no tools.
+- [x] 3.2a Timeouts and failover (2026-11-02): 20 s per chat call, failover to glm-5-3, 45 s turn deadline, 503
+      backoff inside it, plain failure replies (hidden from prompts). 256 tests; golden files unchanged. memory 6/9 at 5 runs (contradiction 4/5, forgetting 5/5, held_back 5/5, inferred 5/5, restraint 5/5, unrelated_question 5/5; known issues recall 1/5, no_speculation_about_others 0/5, restriction_unprompted 0/5); personality at 5 runs 7/8 (deadlines 2/5, rerun at 10 runs: 9/10, so noise; companion_10_turn 3/5, gym 5/5, low_day 5/5, no_calendar 5/5, no_schedule_guess 5/5, not_human 4/5, thanks 5/5); not_human at 10 runs 9/10.
 - [x] A/B control for glm-5-3's `web_search` add-on (2026-11-02): with no header it ran 3/3 on requests that send no
       tools (input tokens 33 → 1,184–1,987, dated news in replies); with `x-obleth-boons: off`, 0/3. RC ticket draft
       with request IDs in `docs/rc-ticket-draft.md` (not sent).
@@ -106,6 +111,9 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
   - 2026-11-02 (Phase 2 close): 4/5
   - 2026-11-02 (after 3.0): 3/5
   - 2026-11-02 (after 3.1, chat path unchanged with tools off): 3/5
+  - 2026-11-02 at 10 runs: current code 8/10, Phase 2 close commit (6cb42ef) 7/10; every miss wordy, none claims
+    to be human
+  - 2026-11-02 (after 3.2 and 3.2a): 4/5; at 10 runs 9/10
 - [ ] **Due 2027-02-15: durable provider decision (paid with a cap), required**: his 8 GB M1 can't run a strong enough local model, so local is only a safety net; three months before the May 2027
       graduation, or sooner if RC says ASU access ends earlier. Revisits the $0 budget (DECISIONS.md, decision 2).
 - [ ] Notes and todos, calendar read, web search, email read
