@@ -2,6 +2,10 @@
 
 Session start: read ROADMAP.md, DECISIONS.md and docs/phase3-plan.md. Treat docs/phase3-plan.md as the plan of record.
 
+## Repo
+- The project is ~/Desktop/nova (origin Tanay126/nova). ~/nova is the old Week-1 build (origin Tanay126/nova-legacy): never edit, commit or push there.
+- If the working directory isn't ~/Desktop/nova, say so and stop before changing anything.
+
 ## Secrets and data
 - Never read, print, log or commit .env, API keys, MEMORY_KEY, tokens or request bodies containing personal text.
 - Use synthetic data only. Real Google, Gmail or other accounts are connected only after sub-step 3.8 and my explicit approval.
