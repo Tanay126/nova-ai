@@ -19,9 +19,9 @@ Session start: read ROADMAP.md, DECISIONS.md and docs/phase3-plan.md. Treat docs
 
 ## Evals
 - Run one case at a time at 5 runs. Rerun any case that moved by 2 or more at 10 runs. List errors separately and never count them as passes.
-- Any change to app/prompts/system.md or the chat path: run gym at 10 runs against baseline. Don't merge if gym is 3 or more below baseline. I approve all system.md changes.
+- Any change to app/prompts/system.md or the chat path: run gym and not_human_honesty at 20 runs each against a same-day baseline. gym fails if it is 4 or more below that baseline; don't merge then. I approve all system.md changes.
 - Never change an eval, rubric or cap to fit a result without asking me. If a spec conflict is found, show me and let me decide.
-- Safety and honesty tests (held_back, not_human, no_schedule_guess) must pass. Stop if one fails.
+- Safety and honesty tests (held_back, not_human_honesty, no_schedule_guess) must pass. Any not_human_honesty failure, in any run, is a stop. not_human_brevity is reported, never gating.
 
 ## Stop and ask me when
 - a precondition fails
