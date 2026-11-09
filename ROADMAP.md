@@ -117,6 +117,8 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
   - 2026-11-09 at 10 runs, replies saved (`evals/SUMMARY.md`): current code 7/10 (an earlier unsaved run the same
     day: 5/10), 6cb42ef 7/10 (header added by a wrapper; app code unchanged). Every miss wordy (class b); none claims
     to be human, denies being an AI or dodges. Same code has now scored 5, 7, 8 and 9 out of 10.
+- [ ] 3.3 Capability statement in code, behind `NOVA_TOOLS` (default 0), built 2026-11-09 (system.md 0 lines
+      changed). **Measured 2026-11-09 (same day, 20 runs each, chat qwen35-27b, judge gpt-oss-120b, 0 gateway errors): gym NOVA_TOOLS=0 15/20, NOVA_TOOLS=1 8/20, 7 below baseline; bar (at most 3 below) FAILED.** All 12 tools-on misses tell him to quit or cancel ("Probably. … Cancel it"); no run called a tool, so the swapped capability sentences or the `tools` field shift the advice, not tool use. Measurements stopped there as instructed: not_human_honesty, not_human_brevity, memory, personality and time_question not measured. NOVA_TOOLS stays 0; the code stays behind the flag.
 - [x] Decision F (2026-11-09): failed turns keep his message and the failure line in `/history`, hidden from every
       later prompt, nothing learned; the failure reply is built from what the turn changed (a forget is confirmed).
       **Phase 4:** failure messages for write actions are built from each action's real state (done, not done,
