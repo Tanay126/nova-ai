@@ -152,3 +152,24 @@ def test_tool_cases_are_skipped_not_failed_when_tools_are_off(tmp_path, monkeypa
     monkeypatch.delenv("NOVA_TOOLS", raising=False)
     code, saved = _run_with(monkeypatch, tmp_path, ["time_question", "thanks"], {"thanks": [True] * 3})
     assert code == 0 and saved["skipped"] == ["time_question"] and "time_question" not in saved["passed"]
+
+
+def test_commit_ignores_summary_rows_but_not_code_changes(tmp_path, monkeypatch):
+    import subprocess
+
+    from evals import record
+    repo = tmp_path / "repo"
+    (repo / "evals").mkdir(parents=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    summary, code = repo / "evals" / "SUMMARY.md", repo / "evals" / "run.py"
+    summary.write_text("# Eval summary\n")
+    code.write_text("x = 1\n")
+    subprocess.run([*git, "add", "-A"], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "init"], cwd=repo, check=True)
+    monkeypatch.setattr(record, "SUMMARY", summary)
+
+    summary.write_text("# Eval summary\n| a new row |\n")  # only SUMMARY.md changed: clean
+    assert not record.commit(repo / "evals").endswith("-dirty")
+    code.write_text("x = 2\n")  # a code change: dirty
+    assert record.commit(repo / "evals").endswith("-dirty")

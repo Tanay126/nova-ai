@@ -20,12 +20,18 @@ HEADER = ("# Eval summary\n\nOne row per case per run, appended by `evals/run.py
 
 
 def commit(cwd: Path = EVALS) -> str:
-    """Short HEAD hash, with -dirty if tracked files have uncommitted changes; '?' outside git."""
+    """Short HEAD hash, with -dirty if tracked files other than SUMMARY.md have uncommitted changes; '?' outside
+    git. SUMMARY.md is excluded: its own new rows aren't code changes."""
     try:
         head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=cwd, capture_output=True, text=True,
                               check=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=cwd,
-                               capture_output=True, text=True, check=True).stdout.strip()
+        top = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
+                                  check=True).stdout.strip())
+        rel = SUMMARY.resolve().relative_to(top.resolve()) if SUMMARY.resolve().is_relative_to(top.resolve()) \
+            else None
+        exclude = [f":(exclude){rel.as_posix()}"] if rel else []
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "--", ".", *exclude],
+                               cwd=top, capture_output=True, text=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return "?"
     return head + ("-dirty" if dirty else "")
