@@ -1,39 +1,36 @@
 # RC written-confirmation request: draft (NOT SENT)
 
-**2026-11-09:** RC staff answered these questions **verbally**, on an unknown date (staff member and setting unknown);
-the answers are in `docs/phase3-plan.md` section 4, each relayed by Tanay, unverified wording. This is no longer a
-first inquiry: its purpose is to ask RC to **confirm those answers in writing** (ticket reply or email), and to
-clarify the web_search question, where the verbal "no" conflicts with the A/B evidence below. The message body
-below is still the 2026-11-02 wording, written as a first inquiry; Tanay revises it before sending.
-
-Status: draft only, written 2026-11-02. Nothing has been sent. Tanay sends it himself after review.
+Status: draft only, NOT SENT. Tanay sends it himself after review. Rewritten 2026-11-09 as a request to confirm, in
+writing, answers RC staff gave **verbally** (recorded in `docs/phase3-plan.md` section 4 as relayed by Tanay,
+unverified wording). The date, the staff member and the setting are **unknown** (not given yet); they are marked
+`[... : unknown]` below and should be filled in, or the clause reworded, before sending.
 Contains metadata only: no API key, no prompt or reply content from NOVA, no personal data.
 
-## Message (Tanay's final wording, 2026-11-02)
+## Message (Tanay's wording, 2026-11-09)
 
-Subject: Data handling and access questions: LLM API gateway (openai.rc.asu.edu)
+Subject: Please confirm in writing: data handling on the LLM API gateway (openai.rc.asu.edu)
 
-I'm using the LLM API gateway (openai.rc.asu.edu) for a personal assistant project (username tparikh4). The docs say
-the gateway keeps only metadata, not prompt or reply text, and that models run on RC hardware. To confirm:
-1. Do the model servers or any other component log prompt or reply content, and who can access it?
-2. Are prompts ever used for model training, evaluation or research?
-3. Is personal, non-research use within acceptable use for my account?
-4. What happens to my access and API keys when I graduate in May 2027?
-5. glm-5-3 shows a web_search add-on in /v1/models. Does the gateway run it on requests that send no tools, and are
-   add-on search queries or results logged anywhere?
+I'm using the LLM API gateway for a personal assistant project (username tparikh4). On [date: unknown] I spoke with
+[name or role: unknown] [setting: unknown] and understood the following:
+1. No model server logs prompt or reply content, and neither the servers nor RC staff see it.
+2. Prompts are not used for training, evaluation or research.
+3. Personal, non-research use is allowed on my account.
+4. My API keys end when I graduate on May 10, 2027.
+5. Nothing is logged for add-on web search queries or results.
 
-What I observed (2026-11-02, about 21:50 UTC): I sent glm-5-3 the same prompt six times, with no tools. The prompt
-asked for today's top headline and invited a web search.
+Could you confirm these in writing, or correct anything I misunderstood?
+
+One more thing, from my own test: on 2026-11-02 (about 21:50 UTC) I sent glm-5-3 the same harmless prompt six times,
+with no tools in the request. The prompt asked for today's top headline and invited a web search.
 - With the header x-obleth-boons: off (3 runs): 33 input tokens, no search, no x-obleth-boons response header.
   Request IDs: 1b8e1877-e3ba-4307-9692-4ce72a6c92d6, b7e6329b-6278-4fa0-a7ad-efe88fc53296,
   3e93f259-cec5-4347-ad82-c2c90552fa12
 - Without the header (3 runs): 1,184 to 1,987 input tokens, response header x-obleth-boons:
   image_generation,web_search, and replies quoting dated news. Request IDs: ebf0d03e-130b-49f6-8833-c05b07f0acb4,
   552f9f40-8bfe-413a-9e60-d7d7542ebdd8, c0d8e618-c6c2-4adc-b3be-d9a261c4f4e2
-So the gateway appears to give glm-5-3 a search tool by default when no tools are sent. An earlier call with the
-header on (about 20:15 UTC the same day) is b308adcd-eb60-4951-86bc-be5c06571bb0.
-Could you tell me what query the gateway builds from the prompt, whether those queries or results are logged
-anywhere, and whether add-ons can be disabled per key or model?
+
+Could you check one of those request IDs and tell me whether the gateway offered a search tool to the model and ran
+it, and whether add-ons can be disabled per key or model?
 
 Thanks, Tanay Parikh (tparikh4)
 
