@@ -1,6 +1,6 @@
 # Synthetic data only. Decision F (2026-11-09): a failed or timed-out turn keeps his message and the failure line in
 # the database and /history, hidden from every later prompt; the extractor never runs on it; nothing is written to
-# memory; tool_log rows hold no content.
+# memory; tool_log rows hold no content. The failure reply is built from what the turn actually changed.
 import asyncio
 import json
 
@@ -8,7 +8,7 @@ import httpx
 
 from app import agent as agent_mod
 from app import probe
-from app.agent import FAILED_REPLY, FORGET_FAILED, handle_turn
+from app.agent import FAILED_REPLY, FORGET_FAILED, REST_FAILED, TurnChanges, failure_reply, handle_turn
 from app.llm import LLMReply, build_llm
 from app.store import Store
 from channels.base import IncomingMessage
@@ -121,3 +121,46 @@ def test_a_failed_forget_leaves_every_memory_untouched():
     r = _turn(chat, Store(":memory:"), keeper, text="forget my gym stuff")
     assert r.reply == FORGET_FAILED and r.forgot == 0
     assert _snapshot(mem) == before  # same memories, same text, nothing logged
+
+
+# --- the failure reply says what actually changed ------------------------------------------------------------------
+
+class DownLLM:
+    provider, model = "fake", "down"
+
+    async def chat(self, messages, tools=None):
+        from app.llm import LLMError
+        raise LLMError("gateway busy", kind="busy")
+
+
+def test_forget_then_failure_confirms_the_forget_and_says_the_rest_failed():
+    mem, keeper, _, _ = _forget_setup([{"op": "forget", "target": "m3"}])
+    store = Store(":memory:")
+    r = _turn(DownLLM(), store, keeper, text="forget my gym stuff and what should I cook tonight?")
+    assert r.failed is not None and r.forgot == 3
+    assert r.reply == ("Done, forgot 3 memories: Lifts at the campus; Usually busy Monday, Wednesday; plus 1 private "
+                       f"one. {REST_FAILED}")
+    assert "Nothing was changed" not in r.reply and "knee" not in r.reply
+    assert [m.content for m in mem.active(include_sensitive=True)] == ["Studies industrial design."]
+    assert store.for_prompt() == [] and len(store.recent()) == 2
+
+
+def test_forget_only_needs_no_model_and_cannot_fail_on_it():
+    mem, keeper, _, _ = _forget_setup([{"op": "forget", "target": "m3"}])
+    r = _turn(DownLLM(), Store(":memory:"), keeper, text="forget my gym stuff")
+    assert r.failed is None and r.reply.startswith("Done, forgot 3 memories") and REST_FAILED not in r.reply
+
+
+def test_failure_with_nothing_changed_says_so_only_then():
+    mem, keeper, _, _ = _forget_setup([])  # the forget matches nothing
+    r = _turn(DownLLM(), Store(":memory:"), keeper, text="forget what I said about Sam, and what's a good gift?")
+    assert r.reply == FAILED_REPLY["busy"] and "Nothing was changed." in r.reply
+    assert len(mem.active(include_sensitive=True)) == 4
+
+
+def test_failure_reply_never_claims_nothing_changed_when_something_did():
+    assert "Nothing was changed" in failure_reply("deadline", TurnChanges())
+    changed = failure_reply("deadline", TurnChanges(memories_changed=1))
+    assert "Nothing was changed" not in changed and changed.startswith("That took too long")
+    assert failure_reply("busy", TurnChanges(memories_changed=2, forget_confirmation="Done, forgot 2 memories: a; b.")) \
+        == f"Done, forgot 2 memories: a; b. {REST_FAILED}"

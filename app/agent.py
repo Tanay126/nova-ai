@@ -37,19 +37,43 @@ ANOTHER_REQUEST = re.compile(
     r"is|are|tell|give|help|remind|make|find|show|let|add|plan|write|suggest|recommend)\b", re.I)
 LEARN_WAIT_S = 10.0  # how long a turn waits for earlier turns' learning before leaving those turns out
 
-# What NOVA says when a turn can't be answered (sub-step 3.2a). Each says what failed and invents nothing: no
-# events, no results, no guesses. Nothing is changed by a failed turn (tools are read-only). His message and the
-# failure line are kept in the database and /history but hidden from every later prompt; nothing is learned.
+# What NOVA says when a turn can't be answered (sub-step 3.2a; approved 2026-11-09). Each says what failed and
+# invents nothing: no events, no results, no guesses. The reply is built from the turn's TurnChanges, so it says
+# "Nothing was changed" only when that's true. His message and the failure line are kept in the database and
+# /history but hidden from every later prompt; nothing is learned from a failed turn.
+NOTHING_CHANGED = " Nothing was changed."
 FAILED_REPLY = {
     "busy": "The model gateway is busy right now, so I couldn't answer. Nothing was changed. Try again in a minute.",
     "unreachable": "I couldn't reach the model I use to answer, so I couldn't reply. Nothing was changed. "
                    "Try again in a minute.",
     "deadline": "That took too long, so I stopped. Nothing was changed. Try again, or ask for less at once.",
 }
+REST_FAILED = "I couldn't answer the rest. Try again in a minute."  # after a forget that did go through
 FORGET_FAILED = "I couldn't process that just now, so nothing was removed. Try again in a minute."
 FORGET_FAILED_NOTE = ("He asked you to forget something, but it couldn't be processed just now, so nothing was "
                       "removed. Say so in one short line.")
 MAX_LABELS = 4  # a forget reply names at most this many memories, then says "and N more"
+
+
+@dataclass
+class TurnChanges:
+    """What this turn actually changed, recorded as it happens. A failure reply is built from it, so it never
+    claims "nothing was changed" when something was. Phase 4 extends it with write actions and their state
+    (done, not done, unknown)."""
+    memories_changed: int = 0  # memory ops applied this turn (a forget, plus anything learned with it)
+    forget_confirmation: str | None = None  # code-built confirmation, set only when a forget removed something
+
+    @property
+    def any(self) -> bool:
+        return self.memories_changed > 0
+
+
+def failure_reply(kind: str, changes: TurnChanges) -> str:
+    """The plain line for a turn that couldn't be answered, from what the turn actually changed."""
+    if changes.forget_confirmation:
+        return f"{changes.forget_confirmation} {REST_FAILED}"
+    text = FAILED_REPLY.get(kind, FAILED_REPLY["unreachable"])
+    return text if not changes.any else text.replace(NOTHING_CHANGED, "")
 
 
 @dataclass
@@ -185,6 +209,11 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
                 note, forgot = forget_note(memory, learned)
         else:
             forgot = 0
+        changes = TurnChanges()
+        if learned is not None:
+            changes.memories_changed = len(learned.applied)
+            if forgot and fixed is None:  # the model reply will confirm it; kept in case the reply fails
+                changes.forget_confirmation = forget_reply(memory, learned)[0]
         if fixed is not None:
             turn.set_attribute("nova.reply", "forget-confirmation")
             reply_id = store.add("assistant", fixed, msg.channel, trace_id=trace_id, provider="nova",
@@ -230,11 +259,11 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
                                          "nova.tools.disabled": loop.tools_disabled or "no"})
                 else:
                     reply = await llm.chat(messages)
-            except LLMError as e:  # he gets a plain line saying what failed; his message is kept but hidden
+            except LLMError as e:  # he gets a plain line saying what failed and what (if anything) changed
                 span.set_status(Status(StatusCode.ERROR, str(e)))
                 turn.set_status(Status(StatusCode.ERROR, f"llm failed: {e.kind}"))
                 turn.set_attribute("nova.reply", f"failed-{e.kind}")
-                return _failed(e, msg, store, trace_id, user_msg_id, learned, forgot,
+                return _failed(e, msg, store, trace_id, user_msg_id, learned, forgot, changes,
                                int((time.perf_counter() - start) * 1000))
             latency_ms = int((time.perf_counter() - start) * 1000)
             span.set_attributes({
@@ -287,12 +316,12 @@ async def _history(store: Store, memory: MemoryKeeper | None) -> list[dict]:
 
 
 def _failed(e: Exception, msg: IncomingMessage, store: Store, trace_id: str, user_msg_id: int,
-            learned: LearnResult | None, forgot: int, latency_ms: int) -> TurnResult:
-    """The turn couldn't be answered: a fixed line saying what failed. His message and the line stay in the
-    database and /history but are hidden from every later prompt, so an unanswered message is never resent;
-    nothing is learned from it (a forget that already ran stays done)."""
+            learned: LearnResult | None, forgot: int, changes: TurnChanges, latency_ms: int) -> TurnResult:
+    """The turn couldn't be answered: a plain line built from what actually changed (a forget that already ran
+    stays done and is confirmed). His message and the line stay in the database and /history but are hidden from
+    every later prompt, so an unanswered message is never resent; nothing is learned from it."""
     kind = getattr(e, "kind", "unreachable")
-    text = FAILED_REPLY.get(kind, FAILED_REPLY["unreachable"])
+    text = failure_reply(kind, changes)
     reply_id = store.add("assistant", text, msg.channel, trace_id=trace_id, provider="nova", model=f"failed-{kind}",
                          input_tokens=0, output_tokens=0, latency_ms=latency_ms)
     store.hide([user_msg_id, reply_id])
