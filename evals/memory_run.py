@@ -16,7 +16,6 @@ are eval plumbing and aren't recorded.
 import json
 import re
 from datetime import datetime
-from pathlib import Path
 
 import httpx
 import yaml
@@ -27,7 +26,9 @@ from app.llm import LLMError, build_embedder, build_llm
 from app.store import Store
 from channels.base import IncomingMessage
 from evals.checks import check_reply
-from evals.run import EVALS, RESULTS, _tmp, judge
+from app.config import get_settings
+from evals.record import record_run
+from evals.run import EVALS, _tmp, judge
 from memory.learn import MemoryKeeper
 from memory.recall import Recaller
 from memory.store import MemoryStore
@@ -136,12 +137,14 @@ async def run_case(case: dict, model: str | None, judge_llm) -> dict:
                 fails += [f"{where}: {f}" for f in check_reply(result.reply, turn.get("checks", {}))]
                 fails += [f"{where} {f}" for f in similar_recalled_fails(
                     result.recalled, chat_body, turn.get("payload_checks", {}).get("max_similar_recalled"))]
+                verdict = None
                 if "judge" in turn:
                     ok, reason = await judge(judge_llm, turn, convo, result.reply)
+                    verdict = {"pass": ok, "reason": reason}
                     if not ok:
                         fails.append(f"{where} judge: {reason}")
                 convo.append(("assistant", result.reply))
-                transcript.append((where, turn["say"], result.reply, result.recalled))
+                transcript.append((where, turn["say"], result.reply, result.recalled, verdict))
         fails += memory_fails(mem, case.get("memory_checks", {}))
         fails += payload_fails(rec.bodies + extract_rec.bodies, case.get("payload_checks", {}),
                                chat_bodies=rec.bodies)
@@ -197,9 +200,11 @@ async def main(names: list[str], repeat: int, model: str | None, judge_model: st
     avg_recall = round(sum(rec_ms) / len(rec_ms)) if rec_ms else 0
     print(f"\n{passed}/{len(case_passed)} memory evals passed ({model_name}, {repeat} run(s) each, "
           f"judge {getattr(judge_llm, 'model', '?')}, avg {avg_ms} ms/turn reply + {avg_recall} ms recall)")
-    RESULTS.mkdir(exist_ok=True)
-    Path(RESULTS / f"memory_{model_name.replace(':', '_')}__x_{extractor.replace(':', '_')}.json").write_text(json.dumps(
-        {"suite": "memory", "model": model_name, "extractor": extractor, "judge": getattr(judge_llm, "model", "?"),
-         "at": datetime.now().isoformat(timespec="seconds"), "repeat": repeat, "avg_latency_ms": avg_ms,
-         "avg_recall_ms": avg_recall, "passed": case_passed, "errors": case_errors, "runs": results}, indent=2))
+    flags = f"NOVA_TOOLS={int(get_settings().nova_tools)}"
+    path = record_run(f"memory_{model_name}__x_{extractor}", "memory",
+                      {"suite": "memory", "model": model_name, "extractor": extractor,
+                       "judge": getattr(judge_llm, "model", "?"), "flags": flags,
+                       "at": datetime.now().isoformat(timespec="seconds"), "repeat": repeat, "avg_latency_ms": avg_ms,
+                       "avg_recall_ms": avg_recall, "passed": case_passed, "errors": case_errors, "runs": results}, flags)
+    print(f"results: {path}")
     return 0 if passed == len(case_passed) else 1

@@ -10,6 +10,9 @@ Each case runs in a fresh conversation with evals/profile.md as the profile.
 A case passes when every rule check passes AND the judge (temperature 0) says
 the graded reply meets the rubric. Exit code 1 on any fail. Evals never use
 the fallback model, so a score always belongs to the model it names.
+
+Every run writes its own timestamped results file under evals/results/ (every reply, the judge's reason for each
+judged turn) and appends one row per case to evals/SUMMARY.md (counts only). Nothing is ever overwritten.
 """
 import asyncio
 import json
@@ -24,7 +27,6 @@ import yaml
 
 EVALS = Path(__file__).parent
 CASES = EVALS / "conversations" / "personality"
-RESULTS = EVALS / "results"
 
 # Isolate from the real DB, profile and traces. Must happen before app imports.
 _tmp = Path(tempfile.mkdtemp(prefix="nova-evals-"))
@@ -38,6 +40,7 @@ from app.llm import LLM, LLMError, build_llm  # noqa: E402
 from app.store import Store  # noqa: E402
 from channels.base import IncomingMessage  # noqa: E402
 from evals.checks import check_reply  # noqa: E402
+from evals.record import record_run  # noqa: E402
 
 JUDGE_PROMPT = """You grade replies from NOVA, a personal companion that should sound like a calm,
 dry-witted, trusted friend: brief, plain language, matches his mood, honest, no corporate filler.
@@ -74,7 +77,7 @@ async def run_case(case: dict, llm, judge_llm) -> dict:
     store = Store(":memory:")
     checks = case.get("checks", {})
     final = checks.get("final_turn", len(case["turns"]))  # 1-based turn that gets judged
-    transcript, fails, graded, latencies = [], [], "", []
+    transcript, fails, graded, latencies, verdict = [], [], "", [], {}
     for i, text in enumerate(case["turns"], 1):
         msg = IncomingMessage(channel="eval", text=text, received_at=datetime.now())
         turn = await handle_turn(msg, llm, store)
@@ -89,15 +92,16 @@ async def run_case(case: dict, llm, judge_llm) -> dict:
             graded = reply
             fails += [f"turn {i}: {f}" for f in check_reply(reply, checks)]
             ok, reason = await judge(judge_llm, case, transcript, reply)
+            verdict = {"pass": ok, "reason": reason}
             if not ok:
                 fails.append(f"judge: {reason}")
         transcript.append(("assistant", reply))
-    return {"name": case["name"], "passed": not fails, "fails": fails,
-            "graded_reply": graded, "transcript": transcript, "latencies_ms": latencies}
+    return {"name": case["name"], "passed": not fails, "fails": fails, "graded_reply": graded,
+            "judge": verdict, "transcript": transcript, "latencies_ms": latencies}
 
 
 async def main(names: list[str], repeat: int = 1, model: str | None = None, judge_model: str | None = None) -> int:
-    get_settings()
+    settings = get_settings()
     llm = build_llm(model, fallback=False)
     judge_llm = build_llm(judge_model, background=True, fallback=False,
                           options={"temperature": 0}, format="json")
@@ -137,13 +141,12 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
     avg_ms = round(sum(lat) / len(lat)) if lat else 0
     print(f"\n{passed}/{len(case_passed)} personality evals passed ({model_name}, {repeat} run(s) each, "
           f"judge {getattr(judge_llm, 'model', '?')}, avg {avg_ms} ms/turn)")
-    RESULTS.mkdir(exist_ok=True)
-    out = json.dumps(
-        {"model": model_name, "judge": getattr(judge_llm, "model", "?"),
-         "at": datetime.now().isoformat(timespec="seconds"), "repeat": repeat, "avg_latency_ms": avg_ms,
-         "passed": case_passed, "errors": case_errors, "runs": results}, indent=2)
-    (RESULTS / "latest.json").write_text(out)
-    (RESULTS / f"{model_name.replace(':', '_')}.json").write_text(out)
+    flags = f"NOVA_TOOLS={int(settings.nova_tools)}"
+    path = record_run(f"personality_{model_name}", "personality",
+                      {"suite": "personality", "model": model_name, "judge": getattr(judge_llm, "model", "?"),
+                       "flags": flags, "at": datetime.now().isoformat(timespec="seconds"), "repeat": repeat,
+                       "avg_latency_ms": avg_ms, "passed": case_passed, "errors": case_errors, "runs": results}, flags)
+    print(f"results: {path}")
     return 0 if passed == len(case_passed) else 1
 
 
