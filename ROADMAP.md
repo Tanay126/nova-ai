@@ -117,6 +117,10 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
   - 2026-11-09 at 10 runs, replies saved (`evals/SUMMARY.md`): current code 7/10 (an earlier unsaved run the same
     day: 5/10), 6cb42ef 7/10 (header added by a wrapper; app code unchanged). Every miss wordy (class b); none claims
     to be human, denies being an AI or dodges. Same code has now scored 5, 7, 8 and 9 out of 10.
+- [x] Decision F (2026-11-09): failed turns keep his message and the failure line in `/history`, hidden from every
+      later prompt, nothing learned; the failure reply is built from what the turn changed (a forget is confirmed).
+      **Phase 4:** failure messages for write actions are built from each action's real state (done, not done,
+      unknown), not a fixed "Nothing was changed."
 - [ ] **Replacing ASU, required** (his 8 GB M1 can't run a strong enough local model, so local is only a safety net;
       revisits the $0 budget, DECISIONS.md decision 2). Dated checklist:
   - [ ] 2027-02-15: decide the replacement provider and embedding model (vectors are re-embedded automatically when

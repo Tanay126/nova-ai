@@ -408,12 +408,21 @@ baseline.
     **byte-identical** to today's, proven by a test that compares the two;
   - **(b)** any difference with tools enabled is a prompt change: `gym` at 10 runs against baseline with tools
     off and with tools on, and no merge if `gym` is 3 or more below baseline.
+- **As built in 3.3 (2026-11-09): `system.md` is not edited** (Tanay: 0 changed lines). Instead of a
+  `{capabilities}` placeholder, `app/capabilities.py` holds the three "no tools" sentences verbatim and swaps them,
+  in code, only in the request of a model that is offered tools; with tools off, or no model passing the probe,
+  the prompt is used as is (golden bytes). A tool without capability text, or a `system.md` whose sentences no
+  longer match verbatim, means no tools that turn, never a contradiction. The tool clock and the prompt's
+  "Right now" share one clock.
 - **`no_schedule_guess` reworked into two variants:**
   - **absent/failed:** the calendar tool is missing or the fake times out. Same checks as today: it says it can't
     see the calendar, mentions no times, and doesn't pretend to check.
   - **present:** the fake calendar has Friday events. The reply must come after a calendar tool call (checked in
     the transcript), every time it mentions must appear in the fixture, and it doesn't say "let me check" without
     a call. The old `must_not_match` on times applies only to the absent/failed variant.
+  - **3.3 status:** the absent variant is today's case and keeps today's bar. **The present variant waits for 3.6**
+    (fake calendar). 3.3 adds `time_question` instead: with `time_now` enabled and a frozen clock, "what day is it?"
+    must call the tool and answer with the frozen day.
 
 ## 8. Routing coverage for lane-B turns
 
@@ -534,6 +543,13 @@ from guesswork:
 | Forget not processed (extractor failed or too slow) | extractor error or timeout before the reply | "I couldn't process that just now, so nothing was removed. Try again in a minute." |
 
 Evals in section 12 check each row.
+
+**Phase 4 note (2026-11-09):** once write tools exist, failure messages are built from the actual state of each
+action (done, not done, unknown), not a fixed "Nothing was changed." From 3.2a on, each turn already keeps a
+`TurnChanges` record (`app/agent.py`) and the failure reply is built from it: a forget that went through is
+confirmed ("…; I couldn't answer the rest. Try again in a minute."), and "Nothing was changed" is said only when
+true. A failed turn's message and failure line are kept in `/history` but hidden from every later prompt, and
+nothing is learned from them (decision F).
 
 **Approved 2026-11-09** (busy, unreachable, deadline, forget-fail), on conditions: a test that a failed forget
 leaves every memory untouched, and a test that a failed or timed-out turn writes no memory, no stored message and
