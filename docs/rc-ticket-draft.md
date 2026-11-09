@@ -1,4 +1,10 @@
-# RC support ticket: draft (NOT SENT)
+# RC written-confirmation request: draft (NOT SENT)
+
+**2026-11-09:** RC staff answered these questions **verbally**, on an unknown date (staff member and setting unknown);
+the answers are in `docs/phase3-plan.md` section 4, each relayed by Tanay, unverified wording. This is no longer a
+first inquiry: its purpose is to ask RC to **confirm those answers in writing** (ticket reply or email), and to
+clarify the web_search question, where the verbal "no" conflicts with the A/B evidence below. The message body
+below is still the 2026-11-02 wording, written as a first inquiry; Tanay revises it before sending.
 
 Status: draft only, written 2026-11-02. Nothing has been sent. Tanay sends it himself after review.
 Contains metadata only: no API key, no prompt or reply content from NOVA, no personal data.

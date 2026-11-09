@@ -1,8 +1,8 @@
 # Phase 3 plan: Act (read-only)
 
 Plan only: no code, no real accounts, no real email or calendar data. Written 2026-11-02; decisions recorded the
-same day (end of file). Everything is built and tested on synthetic fixtures first. Real accounts wait for the RC
-answers (section 4, ASU gateway) and his routing approval.
+same day (end of file). Everything is built and tested on synthetic fixtures first. Real accounts wait for **written** RC
+confirmation (section 4, ASU gateway, "Evidence tiers"), the 3.7 results and his written approval.
 
 ## 1. Goal and done test
 
@@ -127,7 +127,7 @@ Sources:
 
 ### Recommendation (superseded by decision 1, kept for the reasoning)
 
-Decision 1 makes the **ASU gateway** the provisional primary for lane B (pending the RC answers below), with local
+Decision 1 makes the **ASU gateway** the provisional primary for lane B (RC's answers so far are verbal and unverified; section 4), with local
 Ollama as the fallback and Bedrock as the later paid option. The original recommendation was **local Ollama for
 lane B, gated on the `week_brief` eval**: It's the only option where email and calendar text
 never leave his Mac. It costs $0, so it fits today's $0 budget. It's already supported by the adapter and is
@@ -153,7 +153,8 @@ direct are out for lane B until ZDR is approved, and Anthropic would also need a
   local models his Mac can run (section 4). This produces the numbers decision 1 needs.
 - Web search behind a `SearchSource` interface with a fake; the real choice is made at sub-step 3.11 (decision 7).
 
-**Waits for the RC answers and his routing approval:** confirming the lane-B provider, real OAuth, any real
+**Waits for written RC confirmation (section 4, "Evidence tiers"), the 3.7 results and his written
+routing approval:** confirming the lane-B provider, real OAuth, any real
 calendar or email data, and email bodies (which also need the injection and exfiltration evals at 10/10).
 
 ### Local candidates on his Mac (sub-step 3.7)
@@ -236,23 +237,52 @@ checked 2026-11-02):
   0 glm-5-3 chat turns; extractor fallbacks can't be ruled out from the records. Request IDs and the full table are
   in `docs/rc-ticket-draft.md` (evidence for question 5; not sent).
 
-**Unknown until RC support answers** (questions drafted by Tanay, 2026-11-02):
-1. Whether the model servers or other components log prompt or reply content, and who can access it.
-2. Whether prompts are used for training, evaluation or research.
-3. Whether personal, non-research use is within acceptable use.
-4. What happens to his access and API keys when he graduates in May 2027 (his primary group is a Spring 2026
-   class group, and access still works).
-5. "glm-5-3 shows a web_search add-on in /v1/models. Does the gateway run it on requests that send no tools, and
-   are add-on search queries or results logged anywhere?" The A/B control answers the first half (yes, without the
-   header); the logging half is still open.
+**RC answers: VERBAL, UNVERIFIED (recorded 2026-11-09).** Source: a verbal conversation between Tanay and Research
+Computing staff. Date: unknown. Staff member or role: unknown. Setting (in person, office hours or phone): unknown.
+There is no written record and no verbatim wording; no ticket was filed and no written reply exists. Every item below
+is **relayed by Tanay from a verbal conversation, unverified wording**.
 
-Draft ticket with these questions and the request-ID evidence: `docs/rc-ticket-draft.md` (not sent).
+| # | Question (drafted 2026-11-02) | Answer as relayed |
+|---|---|---|
+| 1 | Do the model servers or other components log prompt or reply content, and who can access it? | No model server logs prompt or reply content, and no model server (or RC) sees it. *(relayed by Tanay from a verbal conversation, unverified wording)* |
+| 2 | Are prompts used for training, evaluation or research? | No. *(relayed by Tanay from a verbal conversation, unverified wording)* |
+| 3 | Is personal, non-research use within acceptable use? | Yes, personal non-research use is allowed on his account. *(relayed by Tanay from a verbal conversation, unverified wording)* |
+| 4 | What happens to his access and API keys when he graduates? | His API keys end when he graduates, on **2027-05-10**. *(relayed by Tanay from a verbal conversation, unverified wording)* |
+| 5a | Are add-on search queries or results logged anywhere? | "No", nothing is logged. **Ambiguous:** a one-word "no" to a two-part question; it may answer only one half. *(relayed by Tanay from a verbal conversation, unverified wording)* |
+| 5b | Does the gateway run `web_search` on requests that send no tools? | **UNKNOWN.** See the conflict below. |
+
+**Still UNKNOWN: whether the gateway offers or runs `web_search` on requests sent without the header.**
+- **Tanay's A/B evidence says it does:** with no `x-obleth-boons` header, 3/3 glm-5-3 requests that sent no tools
+  searched (response header `image_generation,web_search`, input tokens 33 → 1,184–1,987, dated news in the replies);
+  with the header off, 0/3. Six request IDs are in `docs/rc-ticket-draft.md`.
+- **RC's verbal "no" may mean something narrower**, for example that the gateway doesn't search unless the model
+  decides to call the tool it was given. That would be consistent with the A/B result (the model was offered the
+  tool and called it), but this is not assumed.
+- **Conflict recorded, not resolved by assumption.** Whatever the written answer says, the
+  `x-obleth-boons: off` header stays **mandatory on every gateway request** (sub-step 3.0) and **search queries stay
+  typed-only** (decision 7, section 9.3).
+
+**Evidence tiers.**
+- **Verbal answers (today) are enough to:** keep decision 1 **PROVISIONAL** (lane B on the ASU gateway, local Ollama
+  as the degraded-mode fallback) and keep building and testing on **synthetic data**.
+- **Verbal answers are not enough to:** connect any real account, or relax the sensitive-memory hold.
+- **Gate for 3.8 and for relaxing the sensitive-memory hold:** items 1–3 and the `web_search` answer (5a and 5b)
+  must be **confirmed in writing** by RC (ticket reply or email), and this section must replace "verbal" with the
+  written wording. 3.8 also stays closed until the 3.7 results are in and Tanay approves in writing. **Real
+  accounts are not approved.**
+- The sensitive-memory hold (open decision A) and the lane rules (section 8) stay as they are. Whether to relax the
+  hold now that RC says verbally that no content is logged or seen is a **separate open decision (F), made after
+  3.7** and subject to the written gate above.
+
+Written-confirmation request (asks RC to confirm the verbal answers in writing, with the A/B evidence and request
+IDs): `docs/rc-ticket-draft.md` (NOT SENT).
 
 **Rules that hold whatever RC answers:**
 - The lane-B rules in section 8 stay even if both lanes are on the ASU gateway: extraction skipped on lane-B turns,
   no embedding of email text, lane-B messages hidden from lane-A prompts, redacted logs. They protect local memory
   and prompt history, not only the provider.
-- Sensitive memories stay held back from chat until he decides otherwise (open decision A).
+- Sensitive memories stay held back from chat until he decides otherwise (open decision A); relaxing it is open
+  decision F, after 3.7 and only with written RC confirmation.
 - Outbound-data rules, each with a canary-token test (section 12):
   - search queries come only from his current typed request;
   - remote image and link URLs are stripped from email content before any model call that can fetch URLs (ASU
@@ -296,8 +326,19 @@ Compare `reasoning_effort: "none"` with today's `LLM_PRIMARY_EXTRA` (`chat_templ
 on personality (5 runs), memory (5 runs), `gym` (10 runs) and latency. Runs **after 3.3**, against its own same-day
 baseline; change it only if every bar holds.
 
-**Before May 2027:** make a durable provider decision (paid with a cap; local can't replace the gateway on his 8 GB Mac) before ASU access can end. It is **required**, not optional. It is
-tracked as open decision C, and decision 2 is revisited at the same time.
+**Replacing ASU before the keys end (dated checklist; open decision C).** RC says (verbally, unverified) that his API
+keys end on 2027-05-10. Local can't replace the gateway on his 8 GB Mac, so a replacement provider is **required**,
+not optional, and decision 2 (budget) is revisited at the first date:
+- [ ] **2027-02-15:** decide the replacement provider **and** the replacement embedding model.
+- [ ] **2027-03-31:** the replacement passes the same evals as ASU (personality, memory, `week_brief` and the
+      Phase 3 safety bars, decision 11); adapter tested.
+- [ ] **2027-04-30:** full dry run with ASU switched off.
+- [ ] **2027-05-10:** ASU keys end.
+
+Vectors are tagged with their embedding model and re-embedded automatically when it changes (DECISIONS.md,
+2026-10-30), so the embedding model is chosen together with the provider and the switch re-embeds every
+non-sensitive memory once. Sensitive memories are never embedded, so none of their text goes to the new provider
+for embedding.
 
 ## 5. Sub-steps (build order; each is its own commit)
 
@@ -318,7 +359,7 @@ baseline.
 | 3.5 | Lanes: `lane` column; routing for chat, extractor (skip), embedding, history, logs (section 8) | The five canary tests in section 8 pass against a fake lane-B endpoint | Yes |
 | 3.6 | Fake calendar and mail sources (headers fixture, bodies fixture), read tools, URL stripping, wrapping, outbound-argument check, failure taxonomy (sections 9, 11) | Injection, exfiltration and outbound canary tests pass; each failure returns its exact readable error | Yes |
 | 3.7 | Evals on synthetic fixtures (section 12), run on **the ASU gateway and two local models** (section 4, "Local candidates on his Mac") | Results recorded per candidate: `week_brief` (bar 8/10 for the one that serves lane B), `tool_failure_*`, `injection_*`, personality, the 3.2 tool-call probe, tool-calling reliability (well-formed calls / attempts), p50 and p95 latency; for local models also peak memory and tokens per second. A local model below 8/10 is an acceptable result: it becomes the degraded-mode fallback, not lane B | Yes. This produces the numbers decision 1 needs |
-| 3.8 | Lane-B provider confirmed and wired | RC answers in; he approves routing; base re-run list (section 4) at its bars | **No**: RC answers + routing approval |
+| 3.8 | Lane-B provider confirmed and wired | **Gate (2026-11-09):** RC's answers to items 1–3 and the `web_search` question confirmed **in writing** and the verbal wording in section 4 replaced with it; 3.7 results in; he approves routing **in writing**; base re-run list (section 4) at its bars | **No**: written RC confirmation + 3.7 results + his written approval. Real accounts not approved |
 | 3.9 | Personal Google: OAuth (Testing mode) and calendar read (section 10) | Reconnect flow tested with an expired token; `week_brief` on his real calendar spot-checked by him | **No**: needs 3.8 |
 | 3.10 | Personal Gmail **headers only** (`gmail.metadata`) | Header tools on real mail; injection cases still pass; no body is ever requested (scope enforced) | **No**: needs 3.8 |
 | 3.10a | Personal Gmail **bodies** (`gmail.readonly`): one message on request, 30 days, 2k characters, URLs stripped | Every injection and exfiltration eval 10/10 on fixtures first; he approves | **No**: needs 3.10 + his approval |
@@ -550,7 +591,7 @@ listed below.
    run, so the fallback is measured and not assumed, with tool-calling reliability reported separately.
    **Update (2026-11-02, hardware):** his Mac is an M1 with 8 GB, so local is a **safety net** (the degraded mode
    in section 4), pending the 3.7 numbers, not a full lane-B option. That makes the **durable provider decision due
-   2027-02-15 required, not optional**: ASU access may end after graduation, and this Mac can't run a strong enough
+   2027-02-15 required, not optional** (dated checklist in section 4): ASU access may end after graduation, and this Mac can't run a strong enough
    model to replace it.
 2. **Budget: DECIDED (2026-11-02), $0 for now, not locked.** Revisit before May 2027 (graduation), or earlier if
    ASU says no or access ends; then set a monthly cap, lane B only.
@@ -594,10 +635,15 @@ listed below.
   The tradeoff: relaxing it (for example, on the lane-B route only) would let NOVA use them when relevant, but
   would send their text to a model provider.
 - **B. Sub-step 3.0: DECIDED (2026-11-02), do it now.**
-- **C. Durable provider (paid or local): DECIDED (2026-11-02), due by 2027-02-15**, three months before his May 2027
-  graduation, or sooner if RC's answer to question 4 (section 4) says access ends earlier. Tracked
-  in ROADMAP and DECISIONS.
-- **D. RC support questions.** Section 4 lists the five (four drafted by Tanay, plus question 5). Decision 1 stays
-  provisional until the answers are in.
+- **C. Durable provider (paid or local): DECIDED (2026-11-02), due by 2027-02-15.** RC says (verbally, unverified)
+  his keys end on 2027-05-10. Dated checklist (2027-02-15 decide provider and embedding model; 2027-03-31 evals
+  and adapter; 2027-04-30 dry run with ASU off; 2027-05-10 keys end) in section 4. Tracked in ROADMAP and DECISIONS.
+- **D. RC support questions: ANSWERED VERBALLY, UNVERIFIED (recorded 2026-11-09).** Answers in section 4, each
+  relayed by Tanay from a verbal conversation (date, staff member and setting unknown). Decision 1 stays
+  provisional. The `web_search` question stays partly UNKNOWN. Written confirmation is required before 3.8 or any
+  relaxing of the sensitive-memory hold.
 - **E. Timeout values: CONFIRMED PROVISIONAL (2026-11-09).** 20 s per chat call and a 45 s per-turn deadline
   (section 4), revisited after 3.7 with measured local-model latencies.
+- **F. Relax the sensitive-memory hold? OPEN, decided after 3.7.** RC says (verbally, unverified) that no content is
+  logged or seen. Relaxing the hold (decision A) would let NOVA use sensitive memories when relevant, but would send
+  their text to the gateway. Requires written RC confirmation first (section 4, "Evidence tiers").

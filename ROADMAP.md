@@ -90,7 +90,7 @@ prompt before merging. It's the case most sensitive to the one-pick rule (a scop
       deadlines, low_day, no_calendar, thanks 5/5. `app/prompts/system.md` unchanged since 70f5269.
 
 ## Phase 3: Act (read-only)
-Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisional until RC support answers).
+Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisional; RC answered verbally 2026-11-09, unverified; written confirmation required before 3.8).
 - [x] 3.0 Gateway add-ons off (2026-11-02): `x-obleth-boons: off` on every gateway request; serving model and add-on
       metadata on spans; startup check and `/health` gate. Personality 7/8.
 - [x] 3.1 Tool registry (read-only), 8-step loop, `tool_log` (redacted summaries), template, `time_now` (2026-11-02).
@@ -117,8 +117,15 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
   - 2026-11-09 at 10 runs, replies saved (`evals/SUMMARY.md`): current code 7/10 (an earlier unsaved run the same
     day: 5/10), 6cb42ef 7/10 (header added by a wrapper; app code unchanged). Every miss wordy (class b); none claims
     to be human, denies being an AI or dodges. Same code has now scored 5, 7, 8 and 9 out of 10.
-- [ ] **Due 2027-02-15: durable provider decision (paid with a cap), required**: his 8 GB M1 can't run a strong enough local model, so local is only a safety net; three months before the May 2027
-      graduation, or sooner if RC says ASU access ends earlier. Revisits the $0 budget (DECISIONS.md, decision 2).
+- [ ] **Replacing ASU, required** (his 8 GB M1 can't run a strong enough local model, so local is only a safety net;
+      revisits the $0 budget, DECISIONS.md decision 2). Dated checklist:
+  - [ ] 2027-02-15: decide the replacement provider and embedding model (vectors are re-embedded automatically when
+        the embedding model changes; sensitive memories are never embedded)
+  - [ ] 2027-03-31: the replacement passes the same evals as ASU; adapter tested
+  - [ ] 2027-04-30: full dry run with ASU switched off
+  - [ ] 2027-05-10: ASU keys end (RC, verbal, unverified)
+- [ ] **RC written confirmation** of items 1–3 and the web_search answer: required before 3.8 and before relaxing the
+      sensitive-memory hold (open decision F, after 3.7). Real accounts not approved.
 - [ ] Notes and todos, calendar read, web search, email read
 - [ ] Done when: it answers "what's my week look like" accurately and tool failures are handled gracefully
 
