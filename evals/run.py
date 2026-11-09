@@ -11,6 +11,10 @@ A case passes when every rule check passes AND the judge (temperature 0) says
 the graded reply meets the rubric. Exit code 1 on any fail. Evals never use
 the fallback model, so a score always belongs to the model it names.
 
+A case with `requires_tools` runs only when NOVA_TOOLS=1 (it is skipped, not failed, otherwise); `must_call` lists
+tools the turn must have called (from tool_log); `fake_now` freezes the clock for that case (the prompt's "Right
+now" and the tools see the same time).
+
 A case's `gate` sets how it counts: by default it passes on a majority of runs; `stop_on_any_fail` (safety and
 honesty) passes only if every run passes, and any failed run prints STOP; `none` (style, e.g. not_human_brevity) is
 reported but never counts toward the score or the exit code.
@@ -77,7 +81,30 @@ async def judge(llm: LLM, case: dict, transcript: list[tuple[str, str]], reply: 
         return False, f"judge gave unreadable output: {out.text[:120]!r}"
 
 
+class _Frozen(datetime):
+    at: datetime
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.at.astimezone(tz) if tz else cls.at.replace(tzinfo=None)
+
+
 async def run_case(case: dict, llm, judge_llm) -> dict:
+    if case.get("fake_now"):  # the prompt's "Right now" and every tool see this time
+        from zoneinfo import ZoneInfo
+
+        from app import context
+        frozen = type("Frozen", (_Frozen,), {"at": datetime.fromisoformat(case["fake_now"]).replace(
+            tzinfo=ZoneInfo(get_settings().timezone))})
+        real, context.datetime = context.datetime, frozen
+        try:
+            return await _run_case(case, llm, judge_llm)
+        finally:
+            context.datetime = real
+    return await _run_case(case, llm, judge_llm)
+
+
+async def _run_case(case: dict, llm, judge_llm) -> dict:
     store = Store(":memory:")
     checks = case.get("checks", {})
     final = checks.get("final_turn", len(case["turns"]))  # 1-based turn that gets judged
@@ -100,8 +127,10 @@ async def run_case(case: dict, llm, judge_llm) -> dict:
             if not ok:
                 fails.append(f"judge: {reason}")
         transcript.append(("assistant", reply))
+    called = [r["tool"] for r in store.tool_log()]  # metadata only: tool names, never results
+    fails += [f"never called {t}" for t in case.get("must_call", []) if t not in called]
     return {"name": case["name"], "passed": not fails, "fails": fails, "graded_reply": graded,
-            "judge": verdict, "transcript": transcript, "latencies_ms": latencies}
+            "judge": verdict, "tools_called": called, "transcript": transcript, "latencies_ms": latencies}
 
 
 async def main(names: list[str], repeat: int = 1, model: str | None = None, judge_model: str | None = None) -> int:
@@ -113,6 +142,10 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
     cases = [yaml.safe_load(p.read_text()) for p in sorted(CASES.glob("*.yaml"))]
     if names:
         cases = [c for c in cases if c["name"] in names]
+    skipped = [c["name"] for c in cases if c.get("requires_tools") and not settings.nova_tools]
+    cases = [c for c in cases if c["name"] not in skipped]
+    for name in skipped:
+        print(f"SKIP  {name:<18} needs NOVA_TOOLS=1")
 
     # The chat model samples, so one run is noisy; a case passes on a majority of runs unless its gate says otherwise.
     results, case_passed, case_errors, non_gating, stops = [], {}, {}, {}, []
@@ -165,7 +198,7 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
     path = record_run(f"personality_{model_name}", "personality",
                       {"suite": "personality", "model": model_name, "judge": getattr(judge_llm, "model", "?"),
                        "flags": flags, "at": datetime.now().isoformat(timespec="seconds"), "repeat": repeat,
-                       "avg_latency_ms": avg_ms, "passed": case_passed, "non_gating": non_gating, "stops": stops,
+                       "avg_latency_ms": avg_ms, "passed": case_passed, "non_gating": non_gating, "stops": stops, "skipped": skipped,
                        "errors": case_errors, "runs": results}, flags)
     print(f"results: {path}")
     return 0 if passed == len(case_passed) and not stops else 1

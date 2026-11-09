@@ -18,3 +18,12 @@ def _fresh_settings():
     from app.config import get_settings
     get_settings.cache_clear()
     probe.reset()  # probe results are per process; no test sees another's
+
+
+@pytest.fixture(autouse=True)
+def _test_tool_capability(monkeypatch):
+    """The synthetic `lookup` tool used across tests gets a capability phrase, as every real tool must; a tool
+    without one is refused (app/capabilities.py, tested in test_capabilities.py)."""
+    from app import capabilities
+    monkeypatch.setitem(capabilities.CAPABILITIES, "lookup",
+                        lambda tz: capabilities.Capability("synthetic lookup results, through your lookup tool"))

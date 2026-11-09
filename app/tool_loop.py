@@ -46,9 +46,11 @@ NO_TOOL_MODEL = "no chat model passed the tool-call probe"
 
 async def run_loop(llm: LLM, messages: list[dict], registry: Registry, names: list[str], ctx: ToolContext,
                    log: Callable[[int, ToolOutcome], None],
-                   capable: Callable[[LLM], Awaitable[bool]] = probe.can_call_tools) -> LoopResult:
-    """Answer `messages`, letting a model that passed the probe call the tools in `names`. Raises LLMError only if
-    every model in the chain fails."""
+                   capable: Callable[[LLM], Awaitable[bool]] = probe.can_call_tools,
+                   tool_messages: list[dict] | None = None) -> LoopResult:
+    """Answer `messages`, letting a model that passed the probe call the tools in `names`. A model that gets tools
+    is sent `tool_messages` (the prompt with the capability statement, app/capabilities.py) if given; a model
+    answering without tools gets `messages` unchanged. Raises LLMError only if every model in the chain fails."""
     chain = probe.chain_of(llm)
     schemas = registry.schemas(names)
     totals = {"in": 0, "out": 0, "tools": 0}
@@ -59,7 +61,8 @@ async def run_loop(llm: LLM, messages: list[dict], registry: Registry, names: li
             plain.append(model)
             continue
         try:
-            return await _one_model(model, messages, registry, names, schemas, ctx, log, totals, outcomes, tried)
+            return await _one_model(model, tool_messages or messages, registry, names, schemas, ctx, log, totals,
+                                    outcomes, tried)
         except DeadlineExceeded:
             raise  # out of time: no restart on another model
         except LLMError as e:

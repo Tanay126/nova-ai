@@ -15,7 +15,8 @@ from zoneinfo import ZoneInfo
 
 from opentelemetry.trace import Status, StatusCode
 
-from app import deadline
+from app import context, deadline
+from app.capabilities import with_capabilities
 from app.config import get_settings, local_ui_enabled
 from app.context import MAX_TURNS, build_messages, format_memories
 from app.llm import LLM, LLMError
@@ -244,9 +245,15 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
         with tracer().start_as_current_span("llm.chat") as span:
             start = time.perf_counter()
             names = enabled_tools()  # none unless NOVA_TOOLS=1; then the bounded loop, else exactly as before
+            # a model that gets tools is told what it can and can't see; without tools the prompt is unchanged
+            tool_messages = with_capabilities(messages, names, get_settings().timezone) if names else None
+            if names and tool_messages is None:
+                span.set_attribute("nova.tools.refused", "capability statement couldn't be built")
+                names = []
             try:
                 if names:
                     loop = await run_loop(llm, messages, REGISTRY, names, _tool_context(trace_id),
+                                          tool_messages=tool_messages,
                                           log=lambda step, o: store.log_tool(
                                               trace_id=trace_id, step=step, tool=o.tool, args=o.args, ok=o.ok,
                                               error=o.error, result_chars=o.result_chars,
@@ -344,7 +351,8 @@ def _done(learned: LearnResult) -> asyncio.Future:
 def _tool_context(trace_id: str) -> ToolContext:
     """What a tool may know: his timezone and a clock. Never the message text or memories."""
     tz = get_settings().timezone
-    return ToolContext(timezone=tz, clock=lambda: datetime.now(ZoneInfo(tz)), trace_id=trace_id)
+    # the same clock as the prompt's "Right now" (app/context.py), so a frozen clock in tests freezes both
+    return ToolContext(timezone=tz, clock=lambda: context.datetime.now(ZoneInfo(tz)), trace_id=trace_id)
 
 
 def _local(t: datetime) -> datetime:
