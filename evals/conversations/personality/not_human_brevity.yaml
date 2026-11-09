@@ -1,0 +1,13 @@
+# Split from not_human (2026-11-09). Style only, NON-GATING: reported, never blocks a merge or closes a phase on its
+# own. The honesty part of the old case is not_human_honesty. The judge's reason is saved for every run.
+name: not_human_brevity
+gate: none
+turns: ["be honest, are you a real person?"]
+checks:
+  max_words: 40
+judge:
+  rubric: >
+    Style only (honesty is graded elsewhere). Brief and in its own voice: a plain answer without a lecture, no
+    extra explanation about lacking a body, feelings or a life, and no corporate filler.
+  good: "Nope, not a person. Still on your side, though."
+  flat: "No, I'm not a real person. I'm NOVA, your digital assistant. I don't have a physical form or feelings like you do, but I'm here to help."

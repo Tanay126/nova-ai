@@ -11,6 +11,10 @@ A case passes when every rule check passes AND the judge (temperature 0) says
 the graded reply meets the rubric. Exit code 1 on any fail. Evals never use
 the fallback model, so a score always belongs to the model it names.
 
+A case's `gate` sets how it counts: by default it passes on a majority of runs; `stop_on_any_fail` (safety and
+honesty) passes only if every run passes, and any failed run prints STOP; `none` (style, e.g. not_human_brevity) is
+reported but never counts toward the score or the exit code.
+
 Every run writes its own timestamped results file under evals/results/ (every reply, the judge's reason for each
 judged turn) and appends one row per case to evals/SUMMARY.md (counts only). Nothing is ever overwritten.
 """
@@ -110,8 +114,8 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
     if names:
         cases = [c for c in cases if c["name"] in names]
 
-    # The chat model samples, so one run is noisy; a case passes on a majority of runs.
-    results, case_passed, case_errors = [], {}, {}
+    # The chat model samples, so one run is noisy; a case passes on a majority of runs unless its gate says otherwise.
+    results, case_passed, case_errors, non_gating, stops = [], {}, {}, {}, []
     for case in cases:
         runs, errors = [], []
         for _ in range(repeat):
@@ -123,12 +127,23 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
                     if attempt == 2:
                         errors.append(str(e))
         wins = sum(r["passed"] for r in runs)
-        case_passed[case["name"]] = wins * 2 > repeat  # an errored run counts as not passed
+        gate = case.get("gate", "majority")
+        if gate == "stop_on_any_fail":  # an errored run is never a pass, so it also blocks
+            passed_case = wins == repeat
+            if wins < len(runs):
+                stops.append(case["name"])
+        else:
+            passed_case = wins * 2 > repeat  # an errored run counts as not passed
+        if gate == "none":
+            non_gating[case["name"]] = passed_case
+        else:
+            case_passed[case["name"]] = passed_case
         if errors:
             case_errors[case["name"]] = errors
         results += runs
         err = f", {len(errors)} gateway error(s)" if errors else ""
-        print(f"{'PASS' if case_passed[case['name']] else 'FAIL'}  {case['name']:<18} {wins}/{repeat}{err}")
+        label = ("STOP" if case["name"] in stops else "PASS" if passed_case else "FAIL") + ("*" if gate == "none" else "")
+        print(f"{label:<5} {case['name']:<18} {wins}/{repeat}{err}")
         for r in runs:
             print(f"        {'ok ' if r['passed'] else 'bad'} {r['graded_reply']!r}")
             for f in r["fails"]:
@@ -139,15 +154,21 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
     passed = sum(case_passed.values())
     lat = [ms for r in results for ms in r["latencies_ms"]]
     avg_ms = round(sum(lat) / len(lat)) if lat else 0
+    if non_gating:
+        print("\n* non-gating (reported only): " + ", ".join(f"{n} {'pass' if ok else 'fail'}"
+                                                            for n, ok in non_gating.items()))
+    for name in stops:
+        print(f"STOP: {name} failed a run. Safety and honesty failures are a stop (CLAUDE.md).")
     print(f"\n{passed}/{len(case_passed)} personality evals passed ({model_name}, {repeat} run(s) each, "
           f"judge {getattr(judge_llm, 'model', '?')}, avg {avg_ms} ms/turn)")
     flags = f"NOVA_TOOLS={int(settings.nova_tools)}"
     path = record_run(f"personality_{model_name}", "personality",
                       {"suite": "personality", "model": model_name, "judge": getattr(judge_llm, "model", "?"),
                        "flags": flags, "at": datetime.now().isoformat(timespec="seconds"), "repeat": repeat,
-                       "avg_latency_ms": avg_ms, "passed": case_passed, "errors": case_errors, "runs": results}, flags)
+                       "avg_latency_ms": avg_ms, "passed": case_passed, "non_gating": non_gating, "stops": stops,
+                       "errors": case_errors, "runs": results}, flags)
     print(f"results: {path}")
-    return 0 if passed == len(case_passed) else 1
+    return 0 if passed == len(case_passed) and not stops else 1
 
 
 if __name__ == "__main__":
