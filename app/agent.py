@@ -38,8 +38,8 @@ ANOTHER_REQUEST = re.compile(
 LEARN_WAIT_S = 10.0  # how long a turn waits for earlier turns' learning before leaving those turns out
 
 # What NOVA says when a turn can't be answered (sub-step 3.2a). Each says what failed and invents nothing: no
-# events, no results, no guesses. Nothing is changed by a failed turn (tools are read-only), and these lines are
-# hidden from later prompts.
+# events, no results, no guesses. Nothing is changed by a failed turn (tools are read-only). His message and the
+# failure line are kept in the database and /history but hidden from every later prompt; nothing is learned.
 FAILED_REPLY = {
     "busy": "The model gateway is busy right now, so I couldn't answer. Nothing was changed. Try again in a minute.",
     "unreachable": "I couldn't reach the model I use to answer, so I couldn't reply. Nothing was changed. "
@@ -230,11 +230,12 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
                                          "nova.tools.disabled": loop.tools_disabled or "no"})
                 else:
                     reply = await llm.chat(messages)
-            except LLMError as e:  # the user message is kept; he gets a plain line saying what failed
+            except LLMError as e:  # he gets a plain line saying what failed; his message is kept but hidden
                 span.set_status(Status(StatusCode.ERROR, str(e)))
                 turn.set_status(Status(StatusCode.ERROR, f"llm failed: {e.kind}"))
                 turn.set_attribute("nova.reply", f"failed-{e.kind}")
-                return _failed(e, msg, store, trace_id, learned, forgot, int((time.perf_counter() - start) * 1000))
+                return _failed(e, msg, store, trace_id, user_msg_id, learned, forgot,
+                               int((time.perf_counter() - start) * 1000))
             latency_ms = int((time.perf_counter() - start) * 1000)
             span.set_attributes({
                 "gen_ai.system": reply.provider, "gen_ai.request.model": reply.model,
@@ -285,15 +286,16 @@ async def _history(store: Store, memory: MemoryKeeper | None) -> list[dict]:
     return [m for m in rows if m["id"] not in skip][-MAX_TURNS:]
 
 
-def _failed(e: Exception, msg: IncomingMessage, store: Store, trace_id: str, learned: LearnResult | None,
-            forgot: int, latency_ms: int) -> TurnResult:
-    """The turn couldn't be answered: a fixed line saying what failed, hidden from later prompts, nothing learned
-    (a forget that already ran stays done)."""
+def _failed(e: Exception, msg: IncomingMessage, store: Store, trace_id: str, user_msg_id: int,
+            learned: LearnResult | None, forgot: int, latency_ms: int) -> TurnResult:
+    """The turn couldn't be answered: a fixed line saying what failed. His message and the line stay in the
+    database and /history but are hidden from every later prompt, so an unanswered message is never resent;
+    nothing is learned from it (a forget that already ran stays done)."""
     kind = getattr(e, "kind", "unreachable")
     text = FAILED_REPLY.get(kind, FAILED_REPLY["unreachable"])
     reply_id = store.add("assistant", text, msg.channel, trace_id=trace_id, provider="nova", model=f"failed-{kind}",
                          input_tokens=0, output_tokens=0, latency_ms=latency_ms)
-    store.hide([reply_id])
+    store.hide([user_msg_id, reply_id])
     return TurnResult(text, "nova", f"failed-{kind}", 0, 0, latency_ms, trace_id,
                       _done(learned) if learned is not None else None, forgot=forgot, failed=e)
 

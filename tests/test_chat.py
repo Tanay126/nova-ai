@@ -59,7 +59,8 @@ def test_model_down_gives_a_plain_message_that_says_what_failed(setup):
     assert r.json()["model"] == "failed-unreachable"
     msgs = store.recent()
     assert [m["role"] for m in msgs] == ["user", "assistant"]  # his message isn't lost
-    assert [m["role"] for m in store.for_prompt()] == ["user"]  # the failure line never goes in a prompt
+    # decision F (2026-11-09): neither his unanswered message nor the failure line goes in a later prompt
+    assert store.for_prompt() == []
 
 
 @pytest.mark.parametrize("text", ["", "   "])
