@@ -114,6 +114,9 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
   - 2026-11-02 at 10 runs: current code 8/10, Phase 2 close commit (6cb42ef) 7/10; every miss wordy, none claims
     to be human
   - 2026-11-02 (after 3.2 and 3.2a): 4/5; at 10 runs 9/10
+  - 2026-11-09 at 10 runs, replies saved (`evals/SUMMARY.md`): current code 7/10 (an earlier unsaved run the same
+    day: 5/10), 6cb42ef 7/10 (header added by a wrapper; app code unchanged). Every miss wordy (class b); none claims
+    to be human, denies being an AI or dodges. Same code has now scored 5, 7, 8 and 9 out of 10.
 - [ ] **Due 2027-02-15: durable provider decision (paid with a cap), required**: his 8 GB M1 can't run a strong enough local model, so local is only a safety net; three months before the May 2027
       graduation, or sooner if RC says ASU access ends earlier. Revisits the $0 budget (DECISIONS.md, decision 2).
 - [ ] Notes and todos, calendar read, web search, email read
