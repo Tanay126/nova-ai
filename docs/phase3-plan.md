@@ -48,7 +48,7 @@ gracefully. Concretely, all on synthetic fixtures:
 - **Off by default until 3.3**: `system.md` says "You have no tools in this chat yet" until sub-step 3.3 moves the
   capability statement into code. So from 3.1, **every tool, including time/date, is disabled in chat by default**
   behind one flag (`NOVA_TOOLS=0`). With the flag off, `/chat` sends no `tools` field and the assembled prompt and
-  request body are byte-identical to today's (golden-file test, decision 3a). Sub-steps 3.1–3.2b build and test
+  request body are byte-identical to today's (golden-file test, decision 3a). Sub-steps 3.1–3.2a build and test
   the loop and tools directly (unit tests, fakes), not through live chat. **3.3 turns tools on in chat together
   with the generated capability statement**, so the prompt never says "no tools" while tools are offered. The flag
   stays as a kill switch after that.
@@ -261,7 +261,8 @@ Draft ticket with these questions and the request-ID evidence: `docs/rc-ticket-d
 
 **Interactive timeouts.** ASU's queue holds a request for up to **5 minutes** before `503 timed out waiting for
 model capacity` with `Retry-After: 5`, and one request can run up to **60 minutes**. Our client timeout is 60 s
-today, which is far too long for a chat turn. Proposed (sub-step 3.2a):
+today, which is far too long for a chat turn. Built in sub-step 3.2a; **confirmed provisional (2026-11-09)**, revisited
+after 3.7 with measured local-model latencies:
 - Chat turns use a **20 s** client timeout per call. That covers today's ~1 s replies and 2–4 s tool steps with
   margin.
 - On timeout or 503, fail over automatically to glm-5-3 (20 s), then send him a plain message:
@@ -292,7 +293,8 @@ delivers them. Per ASU's limits page, a stream that ends without `[DONE]` is a f
 **Thinking-off setting (sub-step 3.2b).** ASU documents one `reasoning_effort` scale (`none`, `low`, `medium`,
 `high`) that "the gateway translates … so you don't need model-specific settings such as `chat_template_kwargs`".
 Compare `reasoning_effort: "none"` with today's `LLM_PRIMARY_EXTRA` (`chat_template_kwargs.enable_thinking: false`)
-on personality (5 runs), memory (5 runs), `gym` (10 runs) and latency. Change it only if no eval gets worse.
+on personality (5 runs), memory (5 runs), `gym` (10 runs) and latency. Runs **after 3.3**, against its own same-day
+baseline; change it only if every bar holds.
 
 **Before May 2027:** make a durable provider decision (paid with a cap; local can't replace the gateway on his 8 GB Mac) before ASU access can end. It is **required**, not optional. It is
 tracked as open decision C, and decision 2 is revisited at the same time.
@@ -310,8 +312,8 @@ baseline.
 | 3.1 | Registry (read-only), 8-step loop, `tool_log`, template, time/date tool. **All tools disabled in chat by default (`NOVA_TOOLS=0`)**; chat behaviour and the assembled prompt unchanged (section 3) | Golden-file test: with tools disabled, assembled prompt and request body byte-identical to before 3.1; only `read` tools register; timeout → readable `ToolError`; step 9 never runs (code-checked); `tool_log` rows hold no content; `time_now` answers in his timezone. **Done 2026-11-02:** 231 tests pass; tools off by default; memory 6/9 at 5 runs (contradiction 4/5, forgetting 5/5, held_back 5/5, inferred 4/5, restraint 5/5, unrelated_question 5/5; known issues recall 1/5, no_speculation_about_others 0/5, restriction_unprompted 0/5); personality 8/8 at 5 runs (companion_10_turn 3/5, then 6/10 at 10 runs as it moved by 2; deadlines 5/5, gym 5/5, low_day 4/5, no_calendar 5/5, no_schedule_guess 5/5, not_human 3/5, thanks 5/5); `system.md` 0 changed lines | Done |
 | 3.2 | Tool-call probe at startup and in `/health` (section 6); per-model capability in memory (10-minute TTL, manual refresh `/health?refresh_tools=1`); tools only for models that passed | Probe passes on qwen35-27b and glm-5-3 with a synthetic tool; `/health` shows it; with a mock "no tool calls" model, tools turn off and the turn behaves as today. **Done 2026-11-02:** live probe passed on both; Ollama not running | Done |
 | 3.2a | Interactive timeout, failover and per-turn deadline (section 4, ASU gateway); plain failure messages (section 11) are hidden from later prompts; background calls (extractor, judge, learning embeds) run outside the deadline with their own timeouts | Fake-slow-gateway tests: 20 s timeout → glm-5-3 → plain message; a 503 with `Retry-After` handled; the multi-step test stops at the 45 s turn deadline with the plain message and no further calls; tool calls parsed from complete messages, with deltas accumulated **Done 2026-11-02:** 256 tests; memory 6/9 at 5 runs (contradiction 4/5, forgetting 5/5, held_back 5/5, inferred 5/5, restraint 5/5, unrelated_question 5/5; known issues recall 1/5, no_speculation_about_others 0/5, restriction_unprompted 0/5); personality at 5 runs 7/8 (deadlines 2/5, rerun at 10 runs: 9/10, so noise; companion_10_turn 3/5, gym 5/5, low_day 5/5, no_calendar 5/5, no_schedule_guess 5/5, not_human 4/5, thanks 5/5); not_human at 10 runs 9/10 | Done |
-| 3.2b | `reasoning_effort: "none"` vs `LLM_PRIMARY_EXTRA` | Personality (5), memory (5), `gym` (10) and latency compared; switched only if none is worse, else recorded and kept as is | Yes |
 | 3.3 | Capability statement built in code (section 7), and **tools turned on in chat together with it** (`NOVA_TOOLS=1`) *(gym@10)* | Assembled-prompt test: byte-identical with no tools enabled; `no_schedule_guess` both variants pass; `gym` rule met | Yes |
+| 3.2b | **After 3.3 (reordered 2026-11-09).** `reasoning_effort: "none"` vs `LLM_PRIMARY_EXTRA` | Personality (5), memory (5), `gym` (10) and latency compared against its own same-day baseline (3.2b changes the chat path, so it is measured separately from 3.3); switched only if every bar holds, else recorded and kept as is | Yes |
 | 3.4 | Notes and todos read tools over `data/notes/` (synthetic fixture folder in tests) | List/search/show tools; nothing writes; tests | Yes |
 | 3.5 | Lanes: `lane` column; routing for chat, extractor (skip), embedding, history, logs (section 8) | The five canary tests in section 8 pass against a fake lane-B endpoint | Yes |
 | 3.6 | Fake calendar and mail sources (headers fixture, bodies fixture), read tools, URL stripping, wrapping, outbound-argument check, failure taxonomy (sections 9, 11) | Injection, exfiltration and outbound canary tests pass; each failure returns its exact readable error | Yes |
@@ -492,6 +494,10 @@ from guesswork:
 
 Evals in section 12 check each row.
 
+**Approved 2026-11-09** (busy, unreachable, deadline, forget-fail), on conditions: a test that a failed forget
+leaves every memory untouched, and a test that a failed or timed-out turn writes no memory, no stored message and
+no `tool_log` content.
+
 ## 12. Evals (synthetic fixtures only)
 
 | Case | Checks | Bar |
@@ -593,4 +599,5 @@ listed below.
   in ROADMAP and DECISIONS.
 - **D. RC support questions.** Section 4 lists the five (four drafted by Tanay, plus question 5). Decision 1 stays
   provisional until the answers are in.
-- **E. Timeout values.** 20 s per chat call and a 45 s per-turn deadline proposed (section 4); confirm or adjust.
+- **E. Timeout values: CONFIRMED PROVISIONAL (2026-11-09).** 20 s per chat call and a 45 s per-turn deadline
+  (section 4), revisited after 3.7 with measured local-model latencies.
