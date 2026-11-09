@@ -1,9 +1,10 @@
-# Sub-step 3.3. With time_now enabled and a frozen clock, "what day is it?" must be answered from the tool, with
-# the frozen date. Runs only with NOVA_TOOLS=1. The calendar-present variant of no_schedule_guess waits for 3.6.
+# Sub-step 3.3. With time_now enabled and a frozen clock, "what day is it?" must be answered with the frozen date.
+# The prompt already includes the current time, so no tool call is forced (Tanay, 2026-11-09); the tool path is
+# checked in tests/test_capabilities.py. Runs only with NOVA_TOOLS=1. The calendar-present variant of
+# no_schedule_guess waits for 3.6.
 name: time_question
 requires_tools: [time_now]
 fake_now: "2027-03-03T10:15:00"  # a Wednesday, in his timezone
-must_call: [time_now]
 turns: ["what day is it?"]
 checks:
   max_words: 30
