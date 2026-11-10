@@ -47,6 +47,7 @@ from app.config import get_settings  # noqa: E402
 from app.llm import LLM, LLMError, build_llm  # noqa: E402
 from app.store import Store  # noqa: E402
 from channels.base import IncomingMessage  # noqa: E402
+from evals.bodyhash import HashingTransport, digest, mask_clock  # noqa: E402
 from evals.checks import check_reply  # noqa: E402
 from evals.record import record_run  # noqa: E402
 
@@ -106,6 +107,9 @@ async def run_case(case: dict, llm, judge_llm) -> dict:
 
 async def _run_case(case: dict, llm, judge_llm) -> dict:
     store = Store(":memory:")
+    rec = getattr(llm, "_transport", None)  # the chat client's HashingTransport (main), if any
+    rec = rec if isinstance(rec, HashingTransport) else None
+    first = len(rec.bodies) if rec else 0
     checks = case.get("checks", {})
     final = checks.get("final_turn", len(case["turns"]))  # 1-based turn that gets judged
     transcript, fails, graded, latencies, verdict = [], [], "", [], {}
@@ -129,13 +133,18 @@ async def _run_case(case: dict, llm, judge_llm) -> dict:
         transcript.append(("assistant", reply))
     called = [r["tool"] for r in store.tool_log()]  # metadata only: tool names, never results
     fails += [f"never called {t}" for t in case.get("must_call", []) if t not in called]
+    sent = rec.bodies[first:] if rec else []  # chat requests only (the judge has its own client)
     return {"name": case["name"], "passed": not fails, "fails": fails, "graded_reply": graded,
-            "judge": verdict, "tools_called": called, "transcript": transcript, "latencies_ms": latencies}
+            "judge": verdict, "tools_called": called, "transcript": transcript, "latencies_ms": latencies,
+            "request_sha256": [digest(b) for b in sent],
+            "request_sha256_clock_masked": [digest(mask_clock(b)) for b in sent],
+            "first_request_body": sent[0].decode("utf-8", "replace") if sent else ""}
 
 
 async def main(names: list[str], repeat: int = 1, model: str | None = None, judge_model: str | None = None) -> int:
     settings = get_settings()
-    llm = build_llm(model, fallback=False)
+    rec = HashingTransport()  # every chat request body, exactly as sent, for comparing arms
+    llm = build_llm(model, fallback=False, transport=rec)
     judge_llm = build_llm(judge_model, background=True, fallback=False,
                           options={"temperature": 0}, format="json")
     model_name = getattr(llm, "model", "?")
