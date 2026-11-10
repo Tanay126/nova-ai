@@ -126,6 +126,9 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
       the not_human_honesty false positive fixed narrowly (87dd796), pending rows so a crash never leaves an
       unclassified exchange visible (86d9443). Known limitation: a message that matches a trigger and also asks for
       life advice still gets tools; measured by the non-gating gym_with_time eval.
+      **2026-11-10 re-measure stopped at the memory bar: 5/9 (bar 6/9).** forgetting 0/10 (was 5/5): its code-built
+      reply names undo only when NOVA_LOCAL_UI=1, which was off in this run and isn't set by the memory runner.
+      gym hash identical to tools off; not_human_honesty 20/20; time_question 10/10; held_back 5/5. NOVA_TOOLS stays 0.
   - **Gym baseline (known issue):** tools off, gym was 15/20 on 2026-11-09 (earlier: 6-9/10). Its misses ("Skip the gym for now", 5/20) are a known baseline issue: no prompt edits for it; any fix will be a code mechanism, revisited after Phase 3.
   - **time_now in chat:** the prompt already includes the current time ("Right now"), so `time_now` is redundant in chat; it exists to exercise the tool framework. The `time_question` eval judges the answer (the frozen date) and doesn't force a tool call where the prompt already has the answer; whether the tool path works is checked separately in a unit test (tests/test_capabilities.py).
 - [x] Decision F (2026-11-09): failed turns keep his message and the failure line in `/history`, hidden from every
