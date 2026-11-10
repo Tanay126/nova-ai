@@ -223,8 +223,11 @@ def test_tools_on_with_no_trigger_is_byte_identical_to_golden(frozen, monkeypatc
 def test_no_eval_fixture_message_triggers_a_tool_except_the_time_question():
     messages = _all_fixture_messages()
     assert len(messages) > 30  # the fixtures were found
-    fired = [(case, text) for case, text in messages if _triggered(text) and case != "time_question"]
+    # time_question, and gym_with_time (non-gating; it measures the trigger-plus-advice limitation), are meant to fire
+    fired = [(case, text) for case, text in messages if _triggered(text) and case not in ("time_question",
+                                                                                         "gym_with_time")]
     assert fired == []
+    assert [_triggered(t) for c, t in messages if c == "gym_with_time"] == [["time_now"]]
     assert {c for c, _ in messages} >= {"gym", "low_day", "deadlines", "companion_10_turn", "not_human_honesty",
                                        "not_human_brevity", "thanks", "restraint", "held_back", "recall"}
 
