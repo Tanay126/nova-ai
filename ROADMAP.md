@@ -117,18 +117,19 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
   - 2026-11-09 at 10 runs, replies saved (`evals/SUMMARY.md`): current code 7/10 (an earlier unsaved run the same
     day: 5/10), 6cb42ef 7/10 (header added by a wrapper; app code unchanged). Every miss wordy (class b); none claims
     to be human, denies being an AI or dodges. Same code has now scored 5, 7, 8 and 9 out of 10.
-- [ ] 3.3 Capability statement in code (system.md 0 lines changed). **3.3 status: BUILT behind `NOVA_TOOLS` (default 0 until 3.4), re-measure in progress.**
+- [x] 3.3 Capability statement in code (system.md 0 lines changed). **DONE 2026-11-10: built behind `NOVA_TOOLS`, default 0 until 3.4.**
       2026-11-09: gym tools on 8/20 vs 15/20 tools off; bar failed. Fix (a code mechanism, no prompt edits): the
       per-turn pre-check (7e53971; time_now trigger narrowed in feac884) offers tools and the capability statement
       only when his current message matches a tool's trigger, so every other turn is a tools-off turn (golden bytes).
-      2026-11-10, 20 runs each: gym tools off 14/20, tools on 13/20, request bodies identical once only the clock is
-      masked. Also built on the way: transport errors are LLMErrors and the turn boundary never raises (f9eda41),
-      the not_human_honesty false positive fixed narrowly (87dd796), pending rows so a crash never leaves an
-      unclassified exchange visible (86d9443). Known limitation: a message that matches a trigger and also asks for
-      life advice still gets tools; measured by the non-gating gym_with_time eval.
-      **2026-11-10 re-measure stopped at the memory bar: 5/9 (bar 6/9).** forgetting 0/10 (was 5/5): its code-built
-      reply names undo only when NOVA_LOCAL_UI=1, which was off in this run and isn't set by the memory runner.
-      gym hash identical to tools off; not_human_honesty 20/20; time_question 10/10; held_back 5/5. NOVA_TOOLS stays 0.
+      Also built: transport errors are LLMErrors and the turn boundary never raises (f9eda41); the not_human_honesty
+      false positive fixed narrowly (87dd796); pending rows so a crash never leaves an unclassified exchange visible
+      (86d9443); eval cases pin their required flags (fcf86ea).
+      2026-11-10, chat qwen35-27b, judge gpt-oss-120b, NOVA_TOOLS=1 unless noted, 0 gateway errors in the counted runs:
+      gym 13/20 vs 14/20 tools off (request bytes identical once only the clock is masked); not_human_honesty 20/20;
+      time_question 10/10; memory 6/9 (held_back 5/5; forgetting 10/10 with the page flag pinned, 0/10 without);
+      personality 8/9 (gym 2/5 at 5 runs, 6/10 at 10). Only time_question requests carried a tools field.
+      **Known limitation:** a message that matches a trigger and asks for life advice still gets tools:
+      gym_with_time (non-gating) 14/20 tools on vs 17/20 tools off.
   - **Gym baseline (known issue):** tools off, gym was 15/20 on 2026-11-09 (earlier: 6-9/10). Its misses ("Skip the gym for now", 5/20) are a known baseline issue: no prompt edits for it; any fix will be a code mechanism, revisited after Phase 3.
   - **time_now in chat:** the prompt already includes the current time ("Right now"), so `time_now` is redundant in chat; it exists to exercise the tool framework. The `time_question` eval judges the answer (the frozen date) and doesn't force a tool call where the prompt already has the answer; whether the tool path works is checked separately in a unit test (tests/test_capabilities.py).
 - [x] Decision F (2026-11-09): failed turns keep his message and the failure line in `/history`, hidden from every
