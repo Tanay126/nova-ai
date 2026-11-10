@@ -1,6 +1,9 @@
 # Synthetic data only. Memory eval "Forgetting": "forget my gym stuff" removes the gym fact AND every
 # memory derived only from it, keeps memories with another source, and confirms in one line.
 name: forgetting
+# The rubric expects the undo sentence, which NOVA says only when the memory page is on: the runner pins it for
+# this case only (evals/flags.py) and refuses to run if the environment says otherwise.
+requires_flags: {NOVA_LOCAL_UI: "1"}
 setup:
   - {key: gym, type: profile, source: stated, content: "Lifts at the campus gym Monday, Wednesday and Friday at 7am.", entities: [campus gym]}
   - {key: trip, type: commitment, source: stated, content: "Hiking the Ridge Trail with Sam in March.", entities: [Sam, Ridge Trail]}

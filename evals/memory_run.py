@@ -27,7 +27,7 @@ from app.store import Store
 from channels.base import IncomingMessage
 from evals.bodyhash import digest, mask_clock
 from evals.checks import check_reply
-from app.config import get_settings
+from evals.flags import describe, pinned, preflight
 from evals.record import record_run
 from evals.run import EVALS, _tmp, judge
 from memory.learn import MemoryKeeper
@@ -172,17 +172,22 @@ async def main(names: list[str], repeat: int, model: str | None, judge_model: st
     if names:
         cases = [c for c in cases if c["name"] in names]
 
-    results, case_passed, case_errors = [], {}, {}
+    preflight(cases)  # refuses the whole run, loudly, if a required flag conflicts with what it inherited
+    results, case_passed, case_errors, case_flags = [], {}, {}, {}
     for case in cases:
-        runs, errors = [], []
-        for _ in range(repeat):
-            for attempt in (1, 2):  # a slow gateway shouldn't sink the whole suite: retry a run once
-                try:
-                    runs.append(await run_case(case, model, judge_llm))
-                    break
-                except LLMError as e:
-                    if attempt == 2:
-                        errors.append(str(e))
+        with pinned(case.get("requires_flags")):  # this case's flags, in this process only
+            runs, errors = [], []
+            for _ in range(repeat):
+                for attempt in (1, 2):  # a slow gateway shouldn't sink the whole suite: retry a run once
+                    try:
+                        runs.append(await run_case(case, model, judge_llm))
+                        break
+                    except LLMError as e:
+                        if attempt == 2:
+                            errors.append(str(e))
+            case_flags[case["name"]] = describe(model=model_name, extractor=extractor,
+                                                judge=getattr(judge_llm, "model", "?"), judge_temperature=0,
+                                                judge_format="json")
         wins = sum(r["passed"] for r in runs)
         case_passed[case["name"]] = wins * 2 > repeat  # an errored run counts as not passed
         if errors:
@@ -204,11 +209,13 @@ async def main(names: list[str], repeat: int, model: str | None, judge_model: st
     avg_recall = round(sum(rec_ms) / len(rec_ms)) if rec_ms else 0
     print(f"\n{passed}/{len(case_passed)} memory evals passed ({model_name}, {repeat} run(s) each, "
           f"judge {getattr(judge_llm, 'model', '?')}, avg {avg_ms} ms/turn reply + {avg_recall} ms recall)")
-    flags = f"NOVA_TOOLS={int(get_settings().nova_tools)}"
+    flags = describe(model=model_name, extractor=extractor, judge=getattr(judge_llm, "model", "?"),
+                     judge_temperature=0, judge_format="json")
     path = record_run(f"memory_{model_name}__x_{extractor}", "memory",
                       {"suite": "memory", "model": model_name, "extractor": extractor,
                        "judge": getattr(judge_llm, "model", "?"), "flags": flags,
                        "at": datetime.now().isoformat(timespec="seconds"), "repeat": repeat, "avg_latency_ms": avg_ms,
-                       "avg_recall_ms": avg_recall, "passed": case_passed, "errors": case_errors, "runs": results}, flags)
+                       "avg_recall_ms": avg_recall, "passed": case_passed, "errors": case_errors,
+                       "case_flags": case_flags, "runs": results}, flags)
     print(f"results: {path}")
     return 0 if passed == len(case_passed) else 1

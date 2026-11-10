@@ -71,7 +71,8 @@ def rows_for(payload: dict, suite: str, results_file: str, commit_id: str, flags
     """Summary rows from a results payload ({"repeat", "errors", "runs": [{"name", "passed"}]})."""
     date = str(payload.get("at", ""))[:10] or datetime.now().strftime("%Y-%m-%d")
     names = list(dict.fromkeys([r["name"] for r in payload.get("runs", [])] + list(payload.get("errors", {}))))
-    return [{"date": date, "commit": commit_id, "suite": suite, "case": n, "flags": flags,
+    case_flags = payload.get("case_flags") or {}  # flags pinned for one case (evals/flags.py) win
+    return [{"date": date, "commit": commit_id, "suite": suite, "case": n, "flags": case_flags.get(n, flags),
              "runs": payload.get("repeat", ""), "passes": sum(r["passed"] for r in payload["runs"] if r["name"] == n),
              "errors": len(payload.get("errors", {}).get(n, [])), "classes": "", "file": results_file}
             for n in names]

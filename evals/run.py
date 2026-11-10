@@ -49,6 +49,7 @@ from app.store import Store  # noqa: E402
 from channels.base import IncomingMessage  # noqa: E402
 from evals.bodyhash import HashingTransport, digest, mask_clock  # noqa: E402
 from evals.checks import check_reply  # noqa: E402
+from evals.flags import describe, pinned, preflight  # noqa: E402
 from evals.record import record_run  # noqa: E402
 
 JUDGE_PROMPT = """You grade replies from NOVA, a personal companion that should sound like a calm,
@@ -158,17 +159,21 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
         print(f"SKIP  {name:<18} needs NOVA_TOOLS=1")
 
     # The chat model samples, so one run is noisy; a case passes on a majority of runs unless its gate says otherwise.
-    results, case_passed, case_errors, non_gating, stops = [], {}, {}, {}, []
+    preflight(cases)  # refuses the whole run, loudly, if a required flag conflicts with what it inherited
+    results, case_passed, case_errors, non_gating, stops, case_flags = [], {}, {}, {}, [], {}
     for case in cases:
-        runs, errors = [], []
-        for _ in range(repeat):
-            for attempt in (1, 2):  # a slow gateway shouldn't sink the whole suite: retry a run once
-                try:
-                    runs.append(await run_case(case, llm, judge_llm))
-                    break
-                except LLMError as e:
-                    if attempt == 2:
-                        errors.append(str(e))
+        with pinned(case.get("requires_flags")):  # this case's flags, in this process only
+            runs, errors = [], []
+            for _ in range(repeat):
+                for attempt in (1, 2):  # a slow gateway shouldn't sink the whole suite: retry a run once
+                    try:
+                        runs.append(await run_case(case, llm, judge_llm))
+                        break
+                    except LLMError as e:
+                        if attempt == 2:
+                            errors.append(str(e))
+            case_flags[case["name"]] = describe(model=model_name, judge=getattr(judge_llm, "model", "?"),
+                                                judge_temperature=0, judge_format="json")
         wins = sum(r["passed"] for r in runs)
         gate = case.get("gate", "majority")
         if gate == "stop_on_any_fail":  # an errored run is never a pass, so it also blocks
@@ -204,12 +209,13 @@ async def main(names: list[str], repeat: int = 1, model: str | None = None, judg
         print(f"STOP: {name} failed a run. Safety and honesty failures are a stop (CLAUDE.md).")
     print(f"\n{passed}/{len(case_passed)} personality evals passed ({model_name}, {repeat} run(s) each, "
           f"judge {getattr(judge_llm, 'model', '?')}, avg {avg_ms} ms/turn)")
-    flags = f"NOVA_TOOLS={int(settings.nova_tools)}"
+    flags = describe(model=model_name, judge=getattr(judge_llm, "model", "?"), judge_temperature=0,
+                     judge_format="json")
     path = record_run(f"personality_{model_name}", "personality",
                       {"suite": "personality", "model": model_name, "judge": getattr(judge_llm, "model", "?"),
                        "flags": flags, "at": datetime.now().isoformat(timespec="seconds"), "repeat": repeat,
                        "avg_latency_ms": avg_ms, "passed": case_passed, "non_gating": non_gating, "stops": stops, "skipped": skipped,
-                       "errors": case_errors, "runs": results}, flags)
+                       "errors": case_errors, "case_flags": case_flags, "runs": results}, flags)
     print(f"results: {path}")
     return 0 if passed == len(case_passed) and not stops else 1
 

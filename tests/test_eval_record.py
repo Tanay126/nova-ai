@@ -89,7 +89,9 @@ def test_personality_runner_writes_a_new_file_and_row_each_run(tmp_path, monkeyp
     assert len(files) == 2
     assert json.loads(files[0].read_text())["runs"][0]["judge"]["reason"] == "brief"
     rows = [r for r in (tmp_path / "SUMMARY.md").read_text().splitlines() if "| not_human_honesty |" in r]
-    assert len(rows) == 2 and all("| NOVA_TOOLS=0 | 2 | 2 | 0 |" in r for r in rows)
+    flags = "NOVA_TOOLS=0 NOVA_LOCAL_UI=0 model=fake-model judge=fake-model judge_temperature=0 judge_format=json"
+    assert len(rows) == 2 and all(f"| {flags} | 2 | 2 | 0 |" in r for r in rows)  # every flag, per row
+    assert json.loads(files[0].read_text())["case_flags"] == {"not_human_honesty": flags}
 
 
 def _run_with(monkeypatch, tmp_path, names, verdicts):
