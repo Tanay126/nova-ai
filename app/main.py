@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from app import addons, memory_page, probe
-from app.agent import handle_turn
+from app.agent import LEARNING, handle_turn
 from app.config import get_settings
 from app.deps import get_memory, get_store
 from app.llm import LLM, LLMError, get_llm
@@ -69,6 +69,7 @@ async def health(refresh_tools: bool = False, llm: LLM = Depends(get_llm)):
         "time": now.isoformat(timespec="seconds"),
         "gateway_addons": gateway_addons,
         "tools": tools,
+        "learning": {"failed_hidden": LEARNING["failed_hidden"]},  # a number only
     }
     return body if ok else JSONResponse(body, status_code=503)
 
@@ -108,7 +109,9 @@ async def chat(body: ChatIn, llm: LLM = Depends(get_llm), store: Store = Depends
 
 @app.get("/history")
 def history(limit: int = 50, store: Store = Depends(get_store)) -> list[dict]:
-    return [{k: m[k] for k in ("role", "content", "channel", "created_at")} for m in store.recent(min(limit, 200))]
+    # a pending row's learning never finished (NOVA stopped mid-turn, or learning failed): it stays out of prompts
+    return [{k: m[k] for k in ("role", "content", "channel", "created_at")} | {"pending": bool(m["pending"])}
+            for m in store.recent(min(limit, 200))]
 
 
 @app.get("/", include_in_schema=False)

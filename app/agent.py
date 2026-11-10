@@ -37,6 +37,8 @@ ANOTHER_REQUEST = re.compile(
     r"(?:\b(?:and|then|also|but|plus)|,)\s+(?:what|how|why|when|where|who|which|can|could|would|should|will|do|does|"
     r"is|are|tell|give|help|remind|make|find|show|let|add|plan|write|suggest|recommend)\b", re.I)
 LEARN_WAIT_S = 10.0  # how long a turn waits for earlier turns' learning before leaving those turns out
+# Exchanges left hidden because learning failed twice (fail closed, 2026-11-10). A number only, shown on /health.
+LEARNING = {"failed_hidden": 0}
 
 # What NOVA says when a turn can't be answered (sub-step 3.2a; approved 2026-11-09). Each says what failed and
 # invents nothing: no events, no results, no guesses. The reply is built from the turn's TurnChanges, so it says
@@ -120,6 +122,34 @@ async def _learn(memory: MemoryKeeper, text: str, reply: str, message_id: int, s
             except Exception as e:  # noqa: BLE001 - next turn's recall retries; never fail the learning task
                 span.set_status(Status(StatusCode.ERROR, type(e).__name__))
     return res
+
+
+async def _learn_and_settle(memory: MemoryKeeper, text: str, reply: str, message_id: int, store: Store,
+                            reply_id: int) -> LearnResult:
+    """Background learning for a turn whose message and reply were stored pending. Learning that finishes without
+    hiding them unhides them; a failure is retried once, and if it fails again they stay hidden (fail closed)."""
+    res = None
+    for _ in range(2):
+        try:
+            res = await _learn(memory, text, reply, message_id, store, reply_id)
+        except Exception:  # noqa: BLE001 - background work: a failure keeps the exchange hidden, never raises
+            res = None
+        if res is not None and not _extractor_failed(res):
+            store.settle([message_id, reply_id])  # no-op for rows learning just hid (no longer pending)
+            return res
+    LEARNING["failed_hidden"] += 1
+    return res or LearnResult(skipped=["extractor failed: learning raised"])
+
+
+def _settle_after_forget(store: Store, learned: LearnResult, ids: list[int]) -> None:
+    """The forget path learned before the reply existed (inside the turn's deadline, so no retry): unhide the
+    exchange unless learning hid it or failed."""
+    if learned.sensitive_added or learned.removed:
+        store.hide(ids)  # the request is already hidden by _learn; the reply names what went
+    elif _extractor_failed(learned):
+        LEARNING["failed_hidden"] += 1  # fail closed: stays hidden and pending
+    else:
+        store.settle(ids)
 
 
 def _forgotten(memory: MemoryKeeper, learned: LearnResult) -> tuple[list[str], int]:
@@ -217,7 +247,8 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
         turn.set_attributes({"nova.channel": msg.channel, "nova.input_chars": len(msg.text)})
 
         history = await _history(store, memory)
-        user_msg_id = state.user_msg_id = store.add("user", msg.text, msg.channel, trace_id=trace_id)
+        # hidden and pending until this turn's learning finishes (or right after the reply, with no learning)
+        user_msg_id = state.user_msg_id = store.add_pending("user", msg.text, msg.channel, trace_id=trace_id)
 
         # A forget runs before the reply, so the reply can confirm what actually went (and recall can't bring it back).
         learned, note, fixed = None, None, None
@@ -238,10 +269,9 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
                 changes.forget_confirmation = forget_reply(memory, learned)[0]
         if fixed is not None:
             turn.set_attribute("nova.reply", "forget-confirmation")
-            reply_id = store.add("assistant", fixed, msg.channel, trace_id=trace_id, provider="nova",
-                                 model="forget-confirmation", input_tokens=0, output_tokens=0, latency_ms=0)
-            if learned.removed or learned.sensitive_added:  # it names what went; _learn already hid the request
-                store.hide([reply_id])
+            reply_id = store.add_pending("assistant", fixed, msg.channel, trace_id=trace_id, provider="nova",
+                                         model="forget-confirmation", input_tokens=0, output_tokens=0, latency_ms=0)
+            _settle_after_forget(store, learned, [user_msg_id, reply_id])  # it names what went: hidden, if anything
             return TurnResult(fixed, "nova", "forget-confirmation", 0, 0, 0, trace_id, _done(learned),
                               forgot=forgot)
 
@@ -306,17 +336,20 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
                 "nova.latency_ms": latency_ms, "nova.output_chars": len(reply.text),
             })
 
-        reply_id = store.add("assistant", reply.text, msg.channel, trace_id=trace_id, provider=reply.provider,
-                             model=reply.model, input_tokens=reply.input_tokens,
-                             output_tokens=reply.output_tokens, latency_ms=latency_ms)
-        if learned is not None:  # learned before the reply existed, so hide the reply here if needed
-            if learned.sensitive_added or learned.removed:
-                store.hide([reply_id])
+        reply_id = store.add_pending("assistant", reply.text, msg.channel, trace_id=trace_id,
+                                     provider=reply.provider, model=reply.model, input_tokens=reply.input_tokens,
+                                     output_tokens=reply.output_tokens, latency_ms=latency_ms)
+        if learned is not None:  # learned before the reply existed, so settle or hide the exchange here
+            _settle_after_forget(store, learned, [user_msg_id, reply_id])
             task = _done(learned)
-        else:
-            # learning is background work: it runs outside the turn's deadline
-            task = asyncio.create_task(_learn(memory, msg.text, reply.text, user_msg_id, store, reply_id),
-                                       context=_without_deadline()) if memory else None
+        elif memory:
+            # learning is background work: it runs outside the turn's deadline, then unhides the exchange
+            task = asyncio.create_task(
+                _learn_and_settle(memory, msg.text, reply.text, user_msg_id, store, reply_id),
+                context=_without_deadline())
+        else:  # no learning at all (evals): nothing can hide it, so it's settled now
+            store.settle([user_msg_id, reply_id])
+            task = None
         if memory and not task.done():
             memory.inflight[task] = (user_msg_id, reply_id)
         return TurnResult(reply.text, reply.provider, reply.model,

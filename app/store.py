@@ -6,6 +6,10 @@ provider, token counts and latency for debugging and cost tracking later.
 
 A hidden message stays in the database and /history but is never put in a
 prompt again: it held text that is now sensitive (see DECISIONS.md).
+
+A pending message (2026-11-10) is a turn's message or reply whose learning hasn't finished: it is inserted hidden
+and pending, and unhidden (settled) only once learning finishes without hiding it. If NOVA dies mid-turn, or
+learning fails twice, it stays hidden (fail closed) and /history marks it pending. Startup doesn't process it.
 """
 import json
 import sqlite3
@@ -25,7 +29,8 @@ CREATE TABLE IF NOT EXISTS messages (
     input_tokens  INTEGER,
     output_tokens INTEGER,
     latency_ms    INTEGER,
-    hidden        INTEGER NOT NULL DEFAULT 0   -- 1: kept locally, never sent to a model again
+    hidden        INTEGER NOT NULL DEFAULT 0,  -- 1: kept locally, never sent to a model again
+    pending       INTEGER NOT NULL DEFAULT 0   -- 1: learning not finished; hidden until it is (never in a prompt)
 );
 """
 # One row per tool call (Phase 3). A redacted summary only: tool name, arguments with free text replaced by length
@@ -47,7 +52,8 @@ CREATE TABLE IF NOT EXISTS tool_log (
 """
 TOOL_LOG_FIELDS = ("step", "tool", "args", "ok", "error", "result_chars", "latency_ms", "attempts")
 # Columns added after the first release; created on older databases at startup.
-LATER_COLUMNS = {"hidden": "INTEGER NOT NULL DEFAULT 0"}
+# Existing rows get the default: pending = 0, i.e. already classified.
+LATER_COLUMNS = {"hidden": "INTEGER NOT NULL DEFAULT 0", "pending": "INTEGER NOT NULL DEFAULT 0"}
 
 
 class Store:
@@ -80,13 +86,26 @@ class Store:
     def for_prompt(self, limit: int = 20) -> list[dict]:
         """The last `limit` messages that may go in a prompt, oldest first. Hidden ones are skipped."""
         rows = self.conn.execute(
-            "SELECT * FROM (SELECT * FROM messages WHERE hidden = 0 ORDER BY id DESC LIMIT ?) ORDER BY id", (limit,)
+            "SELECT * FROM (SELECT * FROM messages WHERE hidden = 0 AND pending = 0 ORDER BY id DESC LIMIT ?) "
+            "ORDER BY id", (limit,)
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def hide(self, ids: list[int]) -> None:
+    def add_pending(self, role: str, content: str, channel: str, **meta) -> int:
+        """A turn's message or reply before its learning has finished: hidden and pending until settle()."""
+        return self.add(role, content, channel, hidden=1, pending=1, **meta)
+
+    def settle(self, ids: list[int]) -> int:
+        """Learning finished without hiding these: unhide them. Only rows still pending; a row that was hidden for a
+        reason (sensitive, forget, a failed turn, hide_all) is no longer pending and stays hidden."""
         with self.conn:
-            self.conn.executemany("UPDATE messages SET hidden = 1 WHERE id = ?", [(i,) for i in ids])
+            return sum(self.conn.execute("UPDATE messages SET hidden = 0, pending = 0 WHERE id = ? AND pending = 1",
+                                         (i,)).rowcount for i in ids)
+
+    def hide(self, ids: list[int]) -> None:
+        """Hidden for good: also ends pending, so a later settle() can't unhide it."""
+        with self.conn:
+            self.conn.executemany("UPDATE messages SET hidden = 1, pending = 0 WHERE id = ?", [(i,) for i in ids])
 
     def with_replies(self, ids: list[int]) -> list[int]:
         """These messages plus NOVA's reply to each (the assistant message from the same turn's trace)."""
@@ -99,9 +118,11 @@ class Store:
         return sorted(set(ids) | {r["id"] for r in rows})
 
     def hide_all(self) -> int:
-        """Hide every message saved so far. Returns how many were newly hidden."""
+        """Hide every message saved so far, pending ones included (so their learning can't unhide them later).
+        Returns how many were newly hidden for good."""
         with self.conn:
-            return self.conn.execute("UPDATE messages SET hidden = 1 WHERE hidden = 0").rowcount
+            return self.conn.execute(
+                "UPDATE messages SET hidden = 1, pending = 0 WHERE hidden = 0 OR pending = 1").rowcount
 
     def log_tool(self, *, trace_id: str, step: int, tool: str, args: dict, ok: bool, error: str = "",
                  result_chars: int = 0, latency_ms: int = 0, attempts: int = 1) -> int:

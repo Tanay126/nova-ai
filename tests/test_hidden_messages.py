@@ -252,10 +252,14 @@ def test_slow_learning_that_stores_nothing_sensitive_brings_its_turn_back(make, 
         assert "oolong tea" in gateway.bodies[-1] and "what's for dinner?" in gateway.bodies[-1]
 
 
-def test_errored_learning_counts_as_finished(make, monkeypatch):
+def test_errored_learning_fails_closed(make, monkeypatch):
+    """Changed 2026-11-10 (pending rows, approved by Tanay): learning that errors twice leaves the exchange hidden
+    and pending, so it never reaches a later prompt unclassified. Before, errored learning counted as finished."""
     gateway, _, _ = _slow(make, monkeypatch, SlowExtractor(0, error=RuntimeError("extractor blew up")),
                           ["Oolong, good pick.", "Sure."])
     with client() as c:
         c.post("/chat", json={"text": "I've been drinking oolong tea lately."})
         r = c.post("/chat", json={"text": "what's for dinner?"})
-        assert r.status_code == 200 and "oolong tea" in gateway.bodies[-1]  # nothing stored, nothing to hide
+        assert r.status_code == 200 and "oolong tea" not in gateway.bodies[-1]
+        rows = c.get("/history").json()
+        assert [m["pending"] for m in rows if "oolong" in m["content"].lower()] == [True, True]
