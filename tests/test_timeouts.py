@@ -103,7 +103,7 @@ def test_eight_slow_steps_stop_at_45_seconds_with_the_plain_message(gateway_env,
     reg = Registry()
     reg.register(make_tool(canary_fn))
     monkeypatch.setattr(agent_mod, "REGISTRY", reg)
-    monkeypatch.setattr(agent_mod, "enabled_tools", lambda: ["lookup"])
+    monkeypatch.setattr(agent_mod, "enabled_tools", lambda text: ["lookup"])
     gw = SlowGateway(clock, {}, default={"secs": 12, "do": "tool"})  # every call takes 12 s and wants a tool
     asyncio.run(probe.refresh(build_llm(transport=gw.transport)))  # probed before the turn (instant)
     start = clock.t

@@ -84,7 +84,9 @@ async def _tools_health(llm: LLM, refresh: bool) -> dict:
         state = "off"
     else:
         state = "ok" if any(m["tools_ok"] for m in models) else "degraded"
-    return {"enabled": s.nova_tools, "state": state, "ttl_s": int(probe.PROBE_TTL_S), "models": models}
+    from tools import PRECHECK  # how often the per-turn pre-check offered tools: counts only
+    return {"enabled": s.nova_tools, "state": state, "ttl_s": int(probe.PROBE_TTL_S), "models": models,
+            "precheck": dict(PRECHECK)}
 
 
 @app.post("/chat", response_model=ChatOut)

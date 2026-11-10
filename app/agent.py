@@ -265,7 +265,10 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
 
         with tracer().start_as_current_span("llm.chat") as span:
             start = time.perf_counter()
-            names = enabled_tools()  # none unless NOVA_TOOLS=1; then the bounded loop, else exactly as before
+            # none unless NOVA_TOOLS=1 and a tool's trigger matches his current message (pre-check); else exactly
+            # a tools-off turn
+            names = enabled_tools(msg.text)
+            span.set_attribute("nova.tools.precheck", "fired" if names else "no")
             # a model that gets tools is told what it can and can't see; without tools the prompt is unchanged
             tool_messages = with_capabilities(messages, names, get_settings().timezone) if names else None
             if names and tool_messages is None:

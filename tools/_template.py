@@ -30,6 +30,10 @@ class Input(BaseModel):
     input_model=Input,
     side_effect="read",  # read only in Phase 3 (reversible | irreversible come with the Phase 4 confirm step)
     timeout_s=15,
+    # Regexes on his CURRENT typed message that make this tool worth offering (the per-turn pre-check). Name the
+    # tool's domain explicitly ("look up an example", "am I free"); the registry refuses bare time words such as
+    # "tomorrow" or "week". No triggers: the tool is never offered.
+    triggers=(r"\blook up an example\b",),
 )
 async def example_tool(inp: Input, ctx: ToolContext) -> str:
     try:

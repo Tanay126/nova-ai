@@ -133,7 +133,7 @@ def tools_on(gateway_env, monkeypatch):  # noqa: F811
     reg = Registry()
     reg.register(make_tool(canary_fn))
     monkeypatch.setattr(agent_mod, "REGISTRY", reg)
-    monkeypatch.setattr(agent_mod, "enabled_tools", lambda: ["lookup"])
+    monkeypatch.setattr(agent_mod, "enabled_tools", lambda text: ["lookup"])
     return reg
 
 
@@ -162,7 +162,7 @@ def test_no_model_passes_so_tools_are_off_for_the_turn(tools_on):
 
 def test_no_model_passes_turn_is_byte_identical_to_the_tools_off_golden(frozen, monkeypatch):  # noqa: F811
     """With NOVA_TOOLS=1 but no model able to call tools, the turn request equals the tools-off golden bytes."""
-    monkeypatch.setattr(agent_mod, "enabled_tools", load_tools)  # the real tools, as NOVA_TOOLS=1 gives them
+    monkeypatch.setattr(agent_mod, "enabled_tools", lambda text: load_tools())  # every real tool, pre-check aside
     gw, _ = run(_turn(memory=False))  # the plain Gateway answers the probe with text: every probe fails
     bodies = [b for b in _chat_bodies(gw) if b"get_probe_value" not in b]
     assert bodies == [(GOLDEN / "no_memory.request.json").read_bytes()]

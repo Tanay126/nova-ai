@@ -17,7 +17,19 @@ def load_tools() -> list[str]:
     return REGISTRY.names()
 
 
-def enabled_tools() -> list[str]:
-    """Tools offered to the chat model this turn: none unless NOVA_TOOLS=1."""
+# How often the pre-check fires (counts only, never text). Shown on /health.
+PRECHECK = {"turns": 0, "fired": 0}
+
+
+def enabled_tools(text: str) -> list[str]:
+    """Tools offered to the chat model this turn (sub-step 3.3 pre-check): none unless NOVA_TOOLS=1, and then only
+    tools whose trigger patterns match his CURRENT typed message. It reads nothing else: no history, memory, tool
+    results, email or other external content. When nothing matches, the turn is exactly a tools-off turn (golden
+    bytes). False negative: a question no pattern recognises gets the tools-off answer, and he rephrases."""
     from app.config import get_settings
-    return load_tools() if get_settings().nova_tools else []
+    if not get_settings().nova_tools:
+        return []
+    names = [n for n in load_tools() if REGISTRY.get(n).matches(text)]
+    PRECHECK["turns"] += 1
+    PRECHECK["fired"] += bool(names)
+    return names

@@ -87,10 +87,11 @@ def test_tools_are_disabled_by_default_and_only_time_now_exists(monkeypatch):
     assert config.Settings.model_fields["nova_tools"].default is False
     monkeypatch.setenv("NOVA_TOOLS", "0")
     config.get_settings.cache_clear()
-    assert tools_pkg.enabled_tools() == []
+    assert tools_pkg.enabled_tools("what time is it?") == []
     monkeypatch.setenv("NOVA_TOOLS", "1")
     config.get_settings.cache_clear()
-    assert tools_pkg.enabled_tools() == ["time_now"]
+    assert tools_pkg.enabled_tools("what time is it?") == ["time_now"]
+    assert tools_pkg.enabled_tools("thanks man") == []  # the pre-check: no trigger, no tools
     config.get_settings.cache_clear()
     assert all(registry_mod.REGISTRY.get(n).side_effect == "read" for n in registry_mod.REGISTRY.names())
 
@@ -322,7 +323,7 @@ def tools_on(gateway_env, monkeypatch):  # noqa: F811
     reg = Registry()
     reg.register(make_tool(canary_fn))
     monkeypatch.setattr(agent_mod, "REGISTRY", reg)
-    monkeypatch.setattr(agent_mod, "enabled_tools", lambda: ["lookup"])
+    monkeypatch.setattr(agent_mod, "enabled_tools", lambda text: ["lookup"])
     return reg
 
 

@@ -88,7 +88,7 @@ def test_a_timed_out_tool_turn_writes_no_tool_content_and_no_memory(gateway_env,
     reg = Registry()
     reg.register(make_tool(canary_fn))
     monkeypatch.setattr(agent_mod, "REGISTRY", reg)
-    monkeypatch.setattr(agent_mod, "enabled_tools", lambda: ["lookup"])
+    monkeypatch.setattr(agent_mod, "enabled_tools", lambda text: ["lookup"])
     gw = RecordingGateway(clock, {}, default={"secs": 12, "do": "tool"})
     llm, store = build_llm(transport=gw.transport), Store(":memory:")
     asyncio.run(probe.refresh(llm))

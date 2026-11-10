@@ -29,6 +29,10 @@ DEFAULT_TIMEOUT_S = 15.0
 MAX_TIMEOUT_S = 60.0
 MAX_RESULT_CHARS = 4000  # longer results are cut, and the model is told so
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+# Trigger patterns name the tool's domain explicitly ("what time is it", "am I free"); a pattern that fires on a bare
+# time word would offer tools on ordinary chat, so the registry refuses it.
+BARE_TIME_WORDS = ("today", "tomorrow", "tonight", "yesterday", "week", "this week", "next week", "weekend", "now",
+                   "later", "morning", "evening", "friday", "monday", "day", "time", "date")
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?$")
 
 
@@ -62,6 +66,12 @@ class Tool:
     side_effect: str = "read"
     timeout_s: float = DEFAULT_TIMEOUT_S
     lane: str = "A"  # A: may go to the gateway; B: personal data (section 4 of the Phase 3 plan)
+    # Regexes (case-insensitive) on his current typed message that make this tool worth offering this turn
+    # (sub-step 3.3 pre-check). No triggers: never offered.
+    triggers: tuple[str, ...] = ()
+
+    def matches(self, text: str) -> bool:
+        return any(re.search(p, text, re.I) for p in self.triggers)
 
     def schema(self) -> dict:
         """OpenAI-style function schema, as the chat completions API takes it."""
@@ -90,6 +100,14 @@ class Registry:
             raise RegistryError(f"Tool '{t.name}': timeout_s must be between 0 and {MAX_TIMEOUT_S:.0f}.")
         if t.lane not in ("A", "B"):
             raise RegistryError(f"Tool '{t.name}': lane must be 'A' or 'B'.")
+        for p in t.triggers:
+            try:
+                rx = re.compile(p, re.I)
+            except re.error as e:
+                raise RegistryError(f"Tool '{t.name}': trigger {p!r} isn't a valid pattern ({e}).") from e
+            if bare := [w for w in BARE_TIME_WORDS if rx.search(w)]:
+                raise RegistryError(f"Tool '{t.name}': trigger {p!r} fires on a bare time word ({bare[0]!r}); "
+                                    "name the tool's domain explicitly.")
         if t.name in self._tools:
             raise RegistryError(f"Tool '{t.name}' is already registered.")
         self._tools[t.name] = t
@@ -109,10 +127,12 @@ REGISTRY = Registry()
 
 
 def tool(*, name: str, description: str, input_model: type[BaseModel], side_effect: str = "read",
-         timeout_s: float = DEFAULT_TIMEOUT_S, lane: str = "A", registry: Registry | None = None):
+         timeout_s: float = DEFAULT_TIMEOUT_S, lane: str = "A", triggers: tuple[str, ...] = (),
+         registry: Registry | None = None):
     """Decorator: register an async tool function `fn(inp, ctx) -> str`."""
     def wrap(fn):
-        (registry or REGISTRY).register(Tool(name, description, input_model, fn, side_effect, timeout_s, lane))
+        (registry or REGISTRY).register(Tool(name, description, input_model, fn, side_effect, timeout_s, lane,
+                                             tuple(triggers)))
         return fn
     return wrap
 

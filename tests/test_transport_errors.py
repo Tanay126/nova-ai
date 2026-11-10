@@ -90,7 +90,7 @@ def test_tool_loop_step(gateway_env, monkeypatch, exc):  # noqa: F811
     reg = Registry()
     reg.register(make_tool(canary_fn))
     monkeypatch.setattr(agent_mod, "REGISTRY", reg)
-    monkeypatch.setattr(agent_mod, "enabled_tools", lambda: ["lookup"])
+    monkeypatch.setattr(agent_mod, "enabled_tools", lambda text: ["lookup"])
     gw = Broken(exc, from_step=2)  # step 1 asks for the tool; step 2 fails on every model
     store, mem, ext = Store(":memory:"), MemoryStore(":memory:"), RecordingExtractor()
     r = _turn(gw, store, MemoryKeeper(mem, ext), tools=True)
