@@ -182,22 +182,42 @@ def forget_note(memory: MemoryKeeper, learned: LearnResult) -> tuple[str, int]:
             "no question."), n
 
 
+@dataclass
+class _TurnState:
+    """What the turn boundary needs if something unexpected breaks the turn."""
+    trace_id: str = ""
+    user_msg_id: int | None = None
+    changes: TurnChanges = field(default_factory=TurnChanges)
+    learned: LearnResult | None = None
+    forgot: int = 0
+
+
 async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None = None) -> TurnResult:
-    """One turn, under the per-turn deadline (app/deadline.py): every interactive call shares it."""
+    """One turn, under the per-turn deadline (app/deadline.py): every interactive call shares it. Never raises:
+    an unexpected error anywhere in the turn becomes the plain failure reply (decision F), never a raw 500."""
     token = deadline.DEADLINE.set(deadline.start(get_settings().turn_deadline_s))
+    state = _TurnState()
+    start = time.perf_counter()
     try:
-        return await _turn(msg, llm, store, memory)
+        return await _turn(msg, llm, store, memory, state)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001 - the turn boundary: nothing raw reaches him
+        err = e if isinstance(e, LLMError) else LLMError(f"Unexpected error in the turn ({type(e).__name__}).")
+        return _failed(err, msg, store, state.trace_id, state.user_msg_id, state.learned, state.forgot,
+                       state.changes, int((time.perf_counter() - start) * 1000))
     finally:
         deadline.DEADLINE.reset(token)
 
 
-async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None) -> TurnResult:
+async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None,
+                state: _TurnState) -> TurnResult:
     with tracer().start_as_current_span("nova.turn") as turn:
-        trace_id = current_trace_id()
+        trace_id = state.trace_id = current_trace_id()
         turn.set_attributes({"nova.channel": msg.channel, "nova.input_chars": len(msg.text)})
 
         history = await _history(store, memory)
-        user_msg_id = store.add("user", msg.text, msg.channel, trace_id=trace_id)
+        user_msg_id = state.user_msg_id = store.add("user", msg.text, msg.channel, trace_id=trace_id)
 
         # A forget runs before the reply, so the reply can confirm what actually went (and recall can't bring it back).
         learned, note, fixed = None, None, None
@@ -210,7 +230,8 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
                 note, forgot = forget_note(memory, learned)
         else:
             forgot = 0
-        changes = TurnChanges()
+        changes = state.changes
+        state.learned, state.forgot = learned, forgot
         if learned is not None:
             changes.memories_changed = len(learned.applied)
             if forgot and fixed is None:  # the model reply will confirm it; kept in case the reply fails
@@ -322,16 +343,19 @@ async def _history(store: Store, memory: MemoryKeeper | None) -> list[dict]:
     return [m for m in rows if m["id"] not in skip][-MAX_TURNS:]
 
 
-def _failed(e: Exception, msg: IncomingMessage, store: Store, trace_id: str, user_msg_id: int,
+def _failed(e: Exception, msg: IncomingMessage, store: Store, trace_id: str, user_msg_id: int | None,
             learned: LearnResult | None, forgot: int, changes: TurnChanges, latency_ms: int) -> TurnResult:
     """The turn couldn't be answered: a plain line built from what actually changed (a forget that already ran
     stays done and is confirmed). His message and the line stay in the database and /history but are hidden from
     every later prompt, so an unanswered message is never resent; nothing is learned from it."""
     kind = getattr(e, "kind", "unreachable")
     text = failure_reply(kind, changes)
-    reply_id = store.add("assistant", text, msg.channel, trace_id=trace_id, provider="nova", model=f"failed-{kind}",
-                         input_tokens=0, output_tokens=0, latency_ms=latency_ms)
-    store.hide([user_msg_id, reply_id])
+    try:
+        reply_id = store.add("assistant", text, msg.channel, trace_id=trace_id, provider="nova",
+                             model=f"failed-{kind}", input_tokens=0, output_tokens=0, latency_ms=latency_ms)
+        store.hide([i for i in (user_msg_id, reply_id) if i is not None])
+    except Exception:  # noqa: BLE001 - the store itself is failing: he still gets the plain line, never a 500
+        pass
     return TurnResult(text, "nova", f"failed-{kind}", 0, 0, latency_ms, trace_id,
                       _done(learned) if learned is not None else None, forgot=forgot, failed=e)
 

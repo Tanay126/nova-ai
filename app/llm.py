@@ -46,6 +46,26 @@ class DeadlineExceeded(LLMError):
         super().__init__(message, kind="deadline")
 
 
+def transport_error(e: Exception, who: str, timeout: float) -> LLMError:
+    """Every failure below an HTTP status, as one readable LLMError: a timeout (incl. PoolTimeout) is "busy"; a
+    refused connection, a dropped read or write, a protocol error or anything else is "unreachable". Never raw."""
+    if isinstance(e, httpx.TimeoutException):
+        return LLMError(f"{who} took longer than {timeout:.0f}s to answer.", kind="busy")
+    if isinstance(e, httpx.ConnectError):
+        return LLMError(f"Can't reach {who}.")
+    return LLMError(f"The connection to {who} failed ({type(e).__name__}).")
+
+
+def _json(r: httpx.Response, who: str) -> dict:
+    try:
+        data = r.json()
+    except ValueError as e:
+        raise LLMError(f"{who} sent a reply that isn't JSON.") from e
+    if not isinstance(data, dict):
+        raise LLMError(f"{who} sent an unexpected reply.")
+    return data
+
+
 MAX_RETRIES = 2  # retries of a 503/429 that sends Retry-After, with backoff, inside the turn deadline
 MAX_RETRY_WAIT_S = 10.0  # never wait longer than this for one retry
 RATE_LIMIT_MAX_WAIT_S = 2.0  # a 429 is retried only if Retry-After is this short (Phase 3 plan, section 11)
@@ -107,20 +127,23 @@ class OllamaLLM:
                 r = await client.post(f"{self.base_url}/api/chat", json=payload)
         except httpx.ConnectError as e:
             raise LLMError(f"Can't reach Ollama at {self.base_url}. Is `ollama serve` running?") from e
-        except httpx.TimeoutException as e:
-            raise LLMError(f"Ollama took longer than {timeout:.0f}s to answer.", kind="busy") from e
+        except httpx.HTTPError as e:  # timeouts, dropped connections, protocol errors: never raw
+            raise transport_error(e, "Ollama", timeout) from e
 
         if r.status_code == 404 and "not found" in r.text:
             raise LLMError(f"Model '{self.model}' isn't installed. Run `ollama pull {self.model}`.")
         if r.status_code != 200:
             raise LLMError(f"Ollama returned HTTP {r.status_code}: {r.text[:200]}")
 
-        data = r.json()
-        msg = data.get("message") or {}
-        calls = [
-            ToolCall(id=f"call_{i}", name=c["function"]["name"], arguments=c["function"].get("arguments") or {})
-            for i, c in enumerate(msg.get("tool_calls") or [])
-        ]
+        data = _json(r, "Ollama")
+        try:
+            msg = data.get("message") or {}
+            calls = [
+                ToolCall(id=f"call_{i}", name=c["function"]["name"], arguments=c["function"].get("arguments") or {})
+                for i, c in enumerate(msg.get("tool_calls") or [])
+            ]
+        except (KeyError, TypeError, AttributeError) as e:
+            raise LLMError("Ollama sent a reply in an unexpected shape.") from e
         return LLMReply(
             text=(msg.get("content") or "").strip(),
             tool_calls=calls,
@@ -155,18 +178,21 @@ class OpenAICompatLLM:
         if self.format == "json":
             payload["response_format"] = {"type": "json_object"}
         data, addons = await _gateway_post(self, "/chat/completions", payload)
-        msg = (data.get("choices") or [{}])[0].get("message") or {}
-        calls = []
-        for i, c in enumerate(msg.get("tool_calls") or []):
-            args = c["function"].get("arguments") or {}
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args) if args.strip() else {}
-                except json.JSONDecodeError:
-                    args = {"_unparsed": args}  # surfaced to the tool layer as a readable error later
-            calls.append(ToolCall(id=c.get("id") or f"call_{i}", name=c["function"]["name"], arguments=args))
-        usage = data.get("usage") or {}
-        text = re.sub(r"<think>.*?</think>", "", msg.get("content") or "", flags=re.S)  # reasoning models
+        try:
+            msg = (data.get("choices") or [{}])[0].get("message") or {}
+            calls = []
+            for i, c in enumerate(msg.get("tool_calls") or []):
+                args = c["function"].get("arguments") or {}
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args) if args.strip() else {}
+                    except json.JSONDecodeError:
+                        args = {"_unparsed": args}  # surfaced to the tool layer as a readable error later
+                calls.append(ToolCall(id=c.get("id") or f"call_{i}", name=c["function"]["name"], arguments=args))
+            usage = data.get("usage") or {}
+            text = re.sub(r"<think>.*?</think>", "", msg.get("content") or "", flags=re.S)  # reasoning models
+        except (KeyError, TypeError, AttributeError, IndexError) as e:
+            raise LLMError(f"The {self.provider} gateway sent a reply in an unexpected shape.") from e
         return LLMReply(
             text=text.strip(),
             tool_calls=calls,
@@ -196,10 +222,13 @@ class OpenAICompatEmbedder:
         if not texts:
             return []
         data, _ = await _gateway_post(self, "/embeddings", {"model": self.model, "input": texts})
-        rows = sorted(data.get("data") or [], key=lambda d: d.get("index", 0))
-        if len(rows) != len(texts):
-            raise LLMError(f"The {self.provider} gateway returned {len(rows)} embeddings for {len(texts)} texts.")
-        return [row["embedding"] for row in rows]
+        try:
+            rows = sorted(data.get("data") or [], key=lambda d: d.get("index", 0))
+            if len(rows) != len(texts):
+                raise LLMError(f"The {self.provider} gateway returned {len(rows)} embeddings for {len(texts)} texts.")
+            return [row["embedding"] for row in rows]
+        except (KeyError, TypeError, AttributeError) as e:
+            raise LLMError(f"The {self.provider} gateway sent embeddings in an unexpected shape.") from e
 
 
 async def _gateway_post(client_of: OpenAICompatLLM | OpenAICompatEmbedder, path: str,
@@ -218,8 +247,8 @@ async def _gateway_post(client_of: OpenAICompatLLM | OpenAICompatEmbedder, path:
                 r = await client.post(f"{c.base_url}{path}", json=payload, headers=headers)
         except httpx.ConnectError as e:
             raise LLMError(f"Can't reach the {c.provider} gateway at {c.base_url}.") from e
-        except httpx.TimeoutException as e:
-            raise LLMError(f"The {c.provider} gateway took longer than {timeout:.0f}s to answer.", kind="busy") from e
+        except httpx.HTTPError as e:  # timeouts (incl. pool), dropped reads/writes, protocol errors: never raw
+            raise transport_error(e, f"The {c.provider} gateway", timeout) from e
         wait = _retry_wait(r, attempt)
         if wait is None or attempt == MAX_RETRIES:
             break
@@ -238,7 +267,7 @@ async def _gateway_post(client_of: OpenAICompatLLM | OpenAICompatEmbedder, path:
         raise LLMError(f"The {c.provider} gateway is busy (HTTP 503).", kind="busy")
     if r.status_code != 200:
         raise LLMError(f"The {c.provider} gateway returned HTTP {r.status_code}: {r.text[:200]}")
-    return r.json(), r.headers.get(ADDONS_HEADER, "")
+    return _json(r, f"The {c.provider} gateway"), r.headers.get(ADDONS_HEADER, "")
 
 
 def _retry_wait(r: httpx.Response, attempt: int) -> float | None:
