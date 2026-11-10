@@ -138,6 +138,7 @@ async def _run_case(case: dict, llm, judge_llm) -> dict:
             "judge": verdict, "tools_called": called, "transcript": transcript, "latencies_ms": latencies,
             "request_sha256": [digest(b) for b in sent],
             "request_sha256_clock_masked": [digest(mask_clock(b)) for b in sent],
+            "requests_with_tools": sum("tools" in json.loads(b) for b in sent),
             "first_request_body": sent[0].decode("utf-8", "replace") if sent else ""}
 
 

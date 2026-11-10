@@ -25,6 +25,7 @@ from app.agent import handle_turn
 from app.llm import LLMError, build_embedder, build_llm
 from app.store import Store
 from channels.base import IncomingMessage
+from evals.bodyhash import digest, mask_clock
 from evals.checks import check_reply
 from app.config import get_settings
 from evals.record import record_run
@@ -155,6 +156,9 @@ async def run_case(case: dict, model: str | None, judge_llm) -> dict:
         mem.close()
     return {"name": case["name"], "passed": not fails, "fails": fails, "transcript": transcript,
             "latencies_ms": latencies, "recall_ms": recall_ms, "requests_sent": len(rec.bodies) + len(extract_rec.bodies), "learned": learn_log,
+            # every chat request: hash with only the clock timestamp masked, and how many carried a tools field
+            "chat_sha256_clock_masked": [digest(mask_clock(b.encode())) for b in rec.bodies],
+            "chat_requests_with_tools": sum("tools" in json.loads(b) for b in rec.bodies),
             "memories_at_end": end_state}
 
 
