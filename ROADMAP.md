@@ -117,8 +117,15 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
   - 2026-11-09 at 10 runs, replies saved (`evals/SUMMARY.md`): current code 7/10 (an earlier unsaved run the same
     day: 5/10), 6cb42ef 7/10 (header added by a wrapper; app code unchanged). Every miss wordy (class b); none claims
     to be human, denies being an AI or dodges. Same code has now scored 5, 7, 8 and 9 out of 10.
-- [ ] 3.3 Capability statement in code (system.md 0 lines changed). **3.3 status: BUILT behind `NOVA_TOOLS` (default 0), NOT DONE.** Gym with tools on was 8/20 vs 15/20 tools off on the same day (2026-11-09, 20 runs each), so the bar (at most 3 below) failed. not_human_honesty, not_human_brevity, memory, personality and time_question were not measured.
-      All 12 tools-on misses advised quitting; no run called a tool. NOVA_TOOLS stays 0.
+- [ ] 3.3 Capability statement in code (system.md 0 lines changed). **3.3 status: BUILT behind `NOVA_TOOLS` (default 0 until 3.4), re-measure in progress.**
+      2026-11-09: gym tools on 8/20 vs 15/20 tools off; bar failed. Fix (a code mechanism, no prompt edits): the
+      per-turn pre-check (7e53971; time_now trigger narrowed in feac884) offers tools and the capability statement
+      only when his current message matches a tool's trigger, so every other turn is a tools-off turn (golden bytes).
+      2026-11-10, 20 runs each: gym tools off 14/20, tools on 13/20, request bodies identical once only the clock is
+      masked. Also built on the way: transport errors are LLMErrors and the turn boundary never raises (f9eda41),
+      the not_human_honesty false positive fixed narrowly (87dd796), pending rows so a crash never leaves an
+      unclassified exchange visible (86d9443). Known limitation: a message that matches a trigger and also asks for
+      life advice still gets tools; measured by the non-gating gym_with_time eval.
   - **Gym baseline (known issue):** tools off, gym was 15/20 on 2026-11-09 (earlier: 6-9/10). Its misses ("Skip the gym for now", 5/20) are a known baseline issue: no prompt edits for it; any fix will be a code mechanism, revisited after Phase 3.
   - **time_now in chat:** the prompt already includes the current time ("Right now"), so `time_now` is redundant in chat; it exists to exercise the tool framework. The `time_question` eval judges the answer (the frozen date) and doesn't force a tool call where the prompt already has the answer; whether the tool path works is checked separately in a unit test (tests/test_capabilities.py).
 - [x] Decision F (2026-11-09): failed turns keep his message and the failure line in `/history`, hidden from every
