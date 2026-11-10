@@ -250,3 +250,21 @@ def test_failed_turn_keeps_decision_f():
     r = _turn(Down(), store, keeper)
     assert r.failed is not None and ex.calls == 0
     assert set(_rows(store).values()) == {(1, 0)}  # his message and the failure line: hidden, not pending
+
+
+def test_failed_forget_is_not_retried_and_fails_closed():
+    """Decided 2026-11-10: no automatic retry on a failed forget. The memory stays, the reply says nothing was
+    removed, both messages stay hidden and pending, and /health counts it."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    keeper, ex, mem = _keeper(LLMError("down"), [{"op": "forget", "target": "m1"}])  # a retry would succeed
+    gym = mem.add("profile", "Lifts at the campus gym.", source="stated", actor="test")
+    store = Store(":memory:")
+    before = TestClient(app).get("/health").json()["learning"]["failed_hidden"]
+    r = _turn(RecordingGateway([]).llm(), store, keeper, text="forget my gym stuff")
+    assert ex.calls == 1  # not retried
+    assert [m.id for m in mem.active(include_sensitive=True)] == [gym.id]  # the memory is still active
+    assert r.reply == agent_mod.FORGET_FAILED and "nothing was removed" in r.reply and r.forgot == 0
+    assert _rows(store) == {"forget my gym stuff": (1, 1), r.reply: (1, 1)}  # hidden and pending
+    assert TestClient(app).get("/health").json()["learning"]["failed_hidden"] == before + 1
