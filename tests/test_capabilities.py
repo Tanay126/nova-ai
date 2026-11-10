@@ -231,9 +231,21 @@ def test_no_eval_fixture_message_triggers_a_tool_except_the_time_question():
 
 def test_the_time_question_triggers_time_now():
     assert [_triggered(t) for c, t in _all_fixture_messages() if c == "time_question"] == [["time_now"]]
-    for text in ["what time is it", "What's the time?", "what day is it today?", "what's today's date",
-                 "what is the date", "current time please"]:
+    for text in TIME_FORMS:
         assert _triggered(text) == ["time_now"], text
+
+
+TIME_FORMS = ["what time is it", "What time is it?", "what's the time", "What's the time?", "what is the time now",
+              "what is the time now?", "current time", "what's the current time?", "time right now?",
+              "what day is it", "what day is it today?", "what's today's date", "what is the date today",
+              "today's date?", "what date is it"]
+
+
+@pytest.mark.parametrize("text", ["what time should I leave", "what time does the gym open", "what time is the meeting",
+                                  "do I have time for lunch", "what's the time difference with London?",
+                                  "what is the time zone there", "it's about time", "what day works for you?"])
+def test_time_now_does_not_fire_on_other_time_talk(text):
+    assert _triggered(text) == [], text
 
 
 def test_no_schedule_guess_triggers_the_calendar_tool_once_it_exists():

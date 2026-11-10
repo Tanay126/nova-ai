@@ -23,14 +23,17 @@ class Input(BaseModel):
     input_model=Input,
     side_effect="read",
     timeout_s=2,
-    # explicit time and date questions only; never a bare "today", "tomorrow" or "week"
+    # explicit time and date questions only (narrowed 2026-11-10); never a bare "today", "tomorrow" or "week", and
+    # never "what time should I leave", "what time does the gym open", "what time is the meeting"
     triggers=(
-        r"\bwhat(?:'s| is)? (?:the )?(?:current )?time(?: is it)?\b",  # what time is it, what's the time
-        r"\bwhat (?:day|date) is (?:it|today)\b",  # what day is it, what date is today
-        r"\bwhat(?:'s| is) (?:today'?s|the) date\b",  # what's today's date, what is the date
-        r"\btoday'?s date\b",
-        r"\bwhat day of the (?:week|month)\b",
-        r"\b(?:current|exact) (?:time|date)\b",
+        r"\bwhat time is it\b",
+        r"\bwhat(?:['’]s| is) the time(?: now)?\s*(?:[?.!]|$)",  # what's the time, what is the time now
+        r"\bcurrent time\b",
+        r"\btime right now\b",
+        r"\bwhat day is it\b",
+        r"\bwhat date is it\b",
+        r"\bwhat(?:['’]s| is) the date today\b",
+        r"\btoday['’]?s date\b",  # also "what's today's date"
     ),
 )
 async def time_now(inp: Input, ctx: ToolContext) -> str:
