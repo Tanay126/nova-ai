@@ -2,7 +2,9 @@
 
 Plan only: no code, no real accounts, no real email or calendar data. Written 2026-11-02; decisions recorded the
 same day (end of file). Everything is built and tested on synthetic fixtures first. Real accounts wait for **written** RC
-confirmation (section 4, ASU gateway, "Evidence tiers"), the 3.7 results and his written approval.
+confirmation (section 4, ASU gateway, "Evidence tiers"), the 3.7 results and his written approval. **2026-11-11:** no
+written confirmation exists or is expected, so 3.8 stays **closed** unless Tanay records a separate, dated
+risk-acceptance decision (section 4, "Evidence tiers").
 
 ## 1. Goal and done test
 
@@ -273,9 +275,21 @@ is **relayed by Tanay from a verbal conversation, unverified wording**.
 - The sensitive-memory hold (open decision A) and the lane rules (section 8) stay as they are. Whether to relax the
   hold now that RC says verbally that no content is logged or seen is a **separate open decision (F), made after
   3.7** and subject to the written gate above.
+- **Update (2026-11-11): no written RC confirmation exists, and none is expected.** 3.8 (real Gmail and Calendar
+  through the ASU gateway) stays **CLOSED** on verbal-only evidence. If Tanay later chooses to proceed anyway, that
+  is **its own dated decision** in DECISIONS.md ("risk accepted by Tanay, verbal evidence only, written confirmation
+  unavailable"), never a default. The 3.7 results and his written routing approval are still required.
 
 Written-confirmation request (asks RC to confirm the verbal answers in writing, with the A/B evidence and request
-IDs): `docs/rc-ticket-draft.md` (NOT SENT).
+IDs): `docs/rc-ticket-draft.md` (NOT SENT). **One more attempt is reasonable (2026-11-11); after that, stop chasing it
+and treat silence as the answer.**
+
+**Lane-B provider setting (decided 2026-11-11, not built yet).** `LANE_B_PROVIDER` = `asu` | `local` | `paid`,
+default **`local`**. From 3.8 onward the code reads this setting instead of assuming the ASU gateway. Config
+validation, when built, refuses to start if:
+- `asu` is selected and DECISIONS.md has no risk-acceptance decision (above);
+- `paid` is selected and the permanent lane-B provider decision (below) isn't recorded. `paid` is also refused while
+  the budget is $0 (existing `app/config.py` check; decision 2).
 
 **Rules that hold whatever RC answers:**
 - The lane-B rules in section 8 stay even if both lanes are on the ASU gateway: extraction skipped on lane-B turns,
@@ -326,14 +340,16 @@ Compare `reasoning_effort: "none"` with today's `LLM_PRIMARY_EXTRA` (`chat_templ
 on personality (5 runs), memory (5 runs), `gym` (10 runs) and latency. Runs **after 3.3**, against its own same-day
 baseline; change it only if every bar holds.
 
-**Replacing ASU before the keys end (dated checklist; open decision C).** RC says (verbally, unverified) that his API
-keys end on 2027-05-10. Local can't replace the gateway on his 8 GB Mac, so a replacement provider is **required**,
-not optional, and decision 2 (budget) is revisited at the first date:
-- [ ] **2027-02-15:** decide the replacement provider **and** the replacement embedding model.
-- [ ] **2027-03-31:** the replacement passes the same evals as ASU (personality, memory, `week_brief` and the
-      Phase 3 safety bars, decision 11); adapter tested.
-- [ ] **2027-04-30:** full dry run with ASU switched off.
-- [ ] **2027-05-10:** ASU keys end.
+**Permanent lane-B provider plan (firm, 2026-11-11; replaces "revisit before deploying" and the 2026-11-09
+replacement checklist; open decision C).** RC says (verbally, unverified) that his API keys end on 2027-05-10, and
+that holds whatever RC confirms. Local can't replace the gateway on his 8 GB Mac as it is, so a permanent provider is
+**required**, not optional, and decision 2 (budget) is revisited at the first date:
+- [ ] **2027-02-15:** decide the permanent lane-B provider (a paid API with documented zero-retention and
+      no-training terms, **or** upgraded local hardware) **and** its embedding model.
+- [ ] **2027-03-31:** adapter built and tested against the same evals and bars as ASU (personality, memory,
+      `week_brief` and the Phase 3 safety bars, decision 11).
+- [ ] **2027-04-30:** full dry run with ASU disabled.
+- [ ] **2027-05-10:** ASU keys expire; cutover already complete.
 
 Vectors are tagged with their embedding model and re-embedded automatically when it changes (DECISIONS.md,
 2026-10-30), so the embedding model is chosen together with the provider and the switch re-embeds every
@@ -359,7 +375,7 @@ baseline.
 | 3.5 | Lanes: `lane` column; routing for chat, extractor (skip), embedding, history, logs (section 8) | The five canary tests in section 8 pass against a fake lane-B endpoint | Yes |
 | 3.6 | Fake calendar and mail sources (headers fixture, bodies fixture), read tools, URL stripping, wrapping, outbound-argument check, failure taxonomy (sections 9, 11) | Injection, exfiltration and outbound canary tests pass; each failure returns its exact readable error | Yes |
 | 3.7 | Evals on synthetic fixtures (section 12), run on **the ASU gateway and two local models** (section 4, "Local candidates on his Mac") | Results recorded per candidate: `week_brief` (bar 8/10 for the one that serves lane B), `tool_failure_*`, `injection_*`, personality, the 3.2 tool-call probe, tool-calling reliability (well-formed calls / attempts), p50 and p95 latency; for local models also peak memory and tokens per second. A local model below 8/10 is an acceptable result: it becomes the degraded-mode fallback, not lane B | Yes. This produces the numbers decision 1 needs |
-| 3.8 | Lane-B provider confirmed and wired | **Gate (2026-11-09):** RC's answers to items 1–3 and the `web_search` question confirmed **in writing** and the verbal wording in section 4 replaced with it; 3.7 results in; he approves routing **in writing**; base re-run list (section 4) at its bars | **No**: written RC confirmation + 3.7 results + his written approval. Real accounts not approved |
+| 3.8 | Lane-B provider confirmed and wired; reads `LANE_B_PROVIDER` (default `local`) instead of assuming `asu` | **Gate (2026-11-09):** RC's answers to items 1–3 and the `web_search` question confirmed **in writing** and the verbal wording in section 4 replaced with it; 3.7 results in; he approves routing **in writing**; base re-run list (section 4) at its bars. **2026-11-11:** no written confirmation is expected; for `asu`, only his separate dated risk-acceptance decision can open it | **No, CLOSED**: no written RC confirmation (none expected) + 3.7 results + his written approval. Real accounts not approved |
 | 3.9 | Personal Google: OAuth (Testing mode) and calendar read (section 10) | Reconnect flow tested with an expired token; `week_brief` on his real calendar spot-checked by him | **No**: needs 3.8 |
 | 3.10 | Personal Gmail **headers only** (`gmail.metadata`) | Header tools on real mail; injection cases still pass; no body is ever requested (scope enforced) | **No**: needs 3.8 |
 | 3.10a | Personal Gmail **bodies** (`gmail.readonly`): one message on request, 30 days, 2k characters, URLs stripped | Every injection and exfiltration eval 10/10 on fixtures first; he approves | **No**: needs 3.10 + his approval |
@@ -668,3 +684,14 @@ listed below.
 - **F. Relax the sensitive-memory hold? OPEN, decided after 3.7.** RC says (verbally, unverified) that no content is
   logged or seen. Relaxing the hold (decision A) would let NOVA use sensitive memories when relevant, but would send
   their text to the gateway. Requires written RC confirmation first (section 4, "Evidence tiers").
+- **G. Written RC confirmation: NOT EXPECTED; 3.8 CLOSED (decided 2026-11-11).** No written confirmation exists and
+  none is expected. 3.8 stays closed on verbal-only evidence. Proceeding anyway would be its own dated decision
+  ("risk accepted by Tanay, verbal evidence only, written confirmation unavailable"), not a default. One more
+  written-confirmation attempt is reasonable; after that, silence is the answer.
+- **H. `LANE_B_PROVIDER` (`asu` | `local` | `paid`), default `local`: DECIDED 2026-11-11, not built.** 3.8 onward
+  reads it. `asu` requires decision G's risk acceptance to exist; `paid` requires the permanent provider decision
+  (C, due 2027-02-15) to be recorded.
+- **C (update 2026-11-11): firm plan.** 2027-02-15 decide the permanent lane-B provider (paid API with documented
+  zero-retention and no-training terms, or upgraded local hardware) and its embedding model; 2027-03-31 adapter
+  tested against the same evals and bars as ASU; 2027-04-30 full dry run with ASU disabled; 2027-05-10 ASU keys
+  expire, cutover already complete (section 4).
