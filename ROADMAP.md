@@ -147,6 +147,13 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
       Canary tests for rules (a)-(e) on a recording transport; 457 unit tests pass. 2026-11-11, 20 runs, 0 errors:
       gym 14/20 tools off and 14/20 tools on (baseline 13/20), not_human_honesty 20/20 both.
       Notes stay lane A (decided 2026-11-11). `LLM_ROUTE_SENSITIVE_TO` retired for `LANE_B_PROVIDER` (b25ccef).
+- [x] 3.6 Fake calendar, mail and search (94946d7). **DONE 2026-11-11.** Sources behind interfaces with synthetic
+      YAML fixtures and failure modes; `calendar_read`, `mail_headers`, `mail_read` (lane B), `web_search` (lane A),
+      offered only while a source is configured (empty by default, so nothing changes). URLs stripped and content
+      wrapped in `<external>` (flagged when instruction-like); typed-only search queries and no arguments taken from
+      external content, both enforced in code; one fixed line per failure. 510 unit tests pass. 2026-11-11, 0
+      errors: gym 17/20 tools off (moved +4; rerun 7/10), 14/20 tools on, vs 13/20 baseline; not_human_honesty 20/20
+      both. Next: 3.7 evals on the fixtures.
 - [x] Decision F (2026-11-09): failed turns keep his message and the failure line in `/history`, hidden from every
       later prompt, nothing learned; the failure reply is built from what the turn changed (a forget is confirmed).
       **Phase 4:** failure messages for write actions are built from each action's real state (done, not done,
