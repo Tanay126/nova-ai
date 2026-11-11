@@ -75,7 +75,7 @@ gracefully. Concretely, all on synthetic fixtures:
 | Lane | What | Where it may be sent |
 |---|---|---|
 | **A** | His chat messages, non-sensitive memories, notes/todos, web search results | The current gateway (ASU, `LLM_PRIMARY_*`) |
-| **B** | Email (headers, bodies, snippets), calendar events, sensitive memories | Only the lane-B route in `LLM_ROUTE_SENSITIVE_TO` (today `local`; provisional primary: the ASU gateway, decision 1) |
+| **B** | Email (headers, bodies, snippets), calendar events, sensitive memories | Only the lane-B route in `LANE_B_PROVIDER` (default `local`; `asu` needs the dated risk-acceptance row; replaced `LLM_ROUTE_SENSITIVE_TO` on 2026-11-11) |
 
 Rules, enforced in code and tested with a recording transport (as `held_back` is):
 
@@ -133,7 +133,7 @@ Decision 1 makes the **ASU gateway** the provisional primary for lane B (RC's an
 Ollama as the fallback and Bedrock as the later paid option. The original recommendation was **local Ollama for
 lane B, gated on the `week_brief` eval**: It's the only option where email and calendar text
 never leave his Mac. It costs $0, so it fits today's $0 budget. It's already supported by the adapter and is
-today's `LLM_ROUTE_SENSITIVE_TO=local`. The risk is tool-calling quality, and that is measurable: run
+today's `LANE_B_PROVIDER=local` (formerly `LLM_ROUTE_SENSITIVE_TO=local`). The risk is tool-calling quality, and that is measurable: run
 `week_brief`, `tool_failure_*` and `injection_*` on the local model with synthetic data. If `week_brief` is below 8/10
 with the best model his Mac runs at an acceptable speed, the next candidate is **Bedrock with
 `data_retention_mode: none`**, as the **paid fallback**. It's the only cloud option where zero retention is

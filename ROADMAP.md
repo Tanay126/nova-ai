@@ -146,7 +146,7 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
       a follow-up turn goes wholly to lane B and makes no embedding call; lane-B rows never reach a lane-A prompt.
       Canary tests for rules (a)-(e) on a recording transport; 457 unit tests pass. 2026-11-11, 20 runs, 0 errors:
       gym 14/20 tools off and 14/20 tools on (baseline 13/20), not_human_honesty 20/20 both.
-      **Open (Tanay):** notes stay lane A as planned, or move to lane B; then `NOVA_TOOLS` on by default.
+      Notes stay lane A (decided 2026-11-11). `LLM_ROUTE_SENSITIVE_TO` retired for `LANE_B_PROVIDER` (b25ccef).
 - [x] Decision F (2026-11-09): failed turns keep his message and the failure line in `/history`, hidden from every
       later prompt, nothing learned; the failure reply is built from what the turn changed (a forget is confirmed).
       **Phase 4:** failure messages for write actions are built from each action's real state (done, not done,
