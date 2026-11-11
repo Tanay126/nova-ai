@@ -19,7 +19,7 @@ from app import context, deadline
 from app.capabilities import with_capabilities
 from app.config import get_settings, local_ui_enabled
 from app.context import MAX_TURNS, build_messages, format_memories
-from app.llm import LLM, LLMError
+from app.llm import LLM, DeadlineExceeded, LaneBUnavailable, LLMError, get_lane_b_llm
 from app.store import Store
 from app.telemetry import current_trace_id, tracer
 from app.tool_loop import run_loop
@@ -50,6 +50,9 @@ FAILED_REPLY = {
     "unreachable": "I couldn't reach the model I use to answer, so I couldn't reply. Nothing was changed. "
                    "Try again in a minute.",
     "deadline": "That took too long, so I stopped. Nothing was changed. Try again, or ask for less at once.",
+    # plan section 4, degraded mode: lane-B content never goes to another model, so the turn stops here
+    "lane_b": "I can't reach the model I use for your calendar and email right now, so I couldn't answer. "
+              "Nothing was changed. Try again in a minute.",
 }
 REST_FAILED = "I couldn't answer the rest. Try again in a minute."  # after a forget that did go through
 FORGET_FAILED = "I couldn't process that just now, so nothing was removed. Try again in a minute."
@@ -222,14 +225,18 @@ class _TurnState:
     forgot: int = 0
 
 
-async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None = None) -> TurnResult:
+async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None = None,
+                      lane_b: LLM | None = None) -> TurnResult:
     """One turn, under the per-turn deadline (app/deadline.py): every interactive call shares it. Never raises:
-    an unexpected error anywhere in the turn becomes the plain failure reply (decision F), never a raw 500."""
+    an unexpected error anywhere in the turn becomes the plain failure reply (decision F), never a raw 500.
+
+    `lane_b` is the lane-B route (plan section 8; LANE_B_PROVIDER when not given). It gets every model call after
+    lane-B content enters the turn, and the whole of a follow-up turn; nothing else ever does."""
     token = deadline.DEADLINE.set(deadline.start(get_settings().turn_deadline_s))
     state = _TurnState()
     start = time.perf_counter()
     try:
-        return await _turn(msg, llm, store, memory, state)
+        return await _turn(msg, llm, store, memory, state, lane_b)
     except asyncio.CancelledError:
         raise
     except Exception as e:  # noqa: BLE001 - the turn boundary: nothing raw reaches him
@@ -241,14 +248,18 @@ async def handle_turn(msg: IncomingMessage, llm: LLM, store: Store, memory: Memo
 
 
 async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeeper | None,
-                state: _TurnState) -> TurnResult:
+                state: _TurnState, lane_b: LLM | None = None) -> TurnResult:
     with tracer().start_as_current_span("nova.turn") as turn:
         trace_id = state.trace_id = current_trace_id()
-        turn.set_attributes({"nova.channel": msg.channel, "nova.input_chars": len(msg.text)})
+        # the turn right after one that read lane-B content is its follow-up: it starts in lane B (decision 10)
+        follow_trace = store.follow_up_trace()
+        turn.set_attributes({"nova.channel": msg.channel, "nova.input_chars": len(msg.text),
+                             "nova.lane.follow_up": follow_trace is not None})
 
-        history = await _history(store, memory)
+        history = await _history(store, memory, follow_trace)
         # hidden and pending until this turn's learning finishes (or right after the reply, with no learning)
-        user_msg_id = state.user_msg_id = store.add_pending("user", msg.text, msg.channel, trace_id=trace_id)
+        user_msg_id = state.user_msg_id = store.add_pending("user", msg.text, msg.channel, trace_id=trace_id,
+                                                            lane="A")  # he typed it: lane A (rule c)
 
         # A forget runs before the reply, so the reply can confirm what actually went (and recall can't bring it back).
         learned, note, fixed = None, None, None
@@ -279,7 +290,9 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
         if memory and memory.recaller:
             with tracer().start_as_current_span("memory.recall") as span:
                 start = time.perf_counter()
-                recalled = await memory.recaller.recall(msg.text, _local(msg.received_at))
+                # a follow-up turn makes no embedding call (rule c): recall falls back to core, due, entity, recency
+                recalled = await memory.recaller.recall(msg.text, _local(msg.received_at),
+                                                        embed=follow_trace is None)
                 recall_ms = int((time.perf_counter() - start) * 1000)
                 # counts only: memory text never goes on a span
                 span.set_attributes({f"nova.recall.{why}": n for why, n in
@@ -304,23 +317,31 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
             if names and tool_messages is None:
                 span.set_attribute("nova.tools.refused", "capability statement couldn't be built")
                 names = []
+            # a follow-up turn's prompt already holds lane-B content: every call goes to the lane-B route only
+            route = (lane_b or get_lane_b_llm()) if follow_trace else llm
+            turn_lane, fetched = ("B" if follow_trace else "A"), False
             try:
                 if names:
-                    loop = await run_loop(llm, messages, REGISTRY, names, _tool_context(trace_id),
+                    loop = await run_loop(route, messages, REGISTRY, names, _tool_context(trace_id),
+                                          lane_b=lane_b or get_lane_b_llm(),
                                           tool_messages=tool_messages,
                                           log=lambda step, o: store.log_tool(
                                               trace_id=trace_id, step=step, tool=o.tool, args=o.args, ok=o.ok,
                                               error=o.error, result_chars=o.result_chars,
                                               latency_ms=o.latency_ms, attempts=o.attempts))
                     reply = loop.reply
+                    if loop.lane == "B":
+                        turn_lane, fetched = "B", loop.lane_b_fetched
                     span.set_attributes({"nova.tools.offered": len(names), "nova.tools.steps": loop.steps,
                                          "nova.tools.calls": loop.tool_calls,
                                          "nova.tools.stopped_at_limit": loop.stopped_at_limit,
                                          "nova.tools.restarts": loop.restarts,
                                          "nova.tools.disabled": loop.tools_disabled or "no"})
                 else:
-                    reply = await llm.chat(messages)
+                    reply = await route.chat(messages)
             except LLMError as e:  # he gets a plain line saying what failed and what (if anything) changed
+                if follow_trace and not isinstance(e, (DeadlineExceeded, LaneBUnavailable)):
+                    e = LaneBUnavailable(str(e))  # the lane-B route failed; nothing else is tried
                 span.set_status(Status(StatusCode.ERROR, str(e)))
                 turn.set_status(Status(StatusCode.ERROR, f"llm failed: {e.kind}"))
                 turn.set_attribute("nova.reply", f"failed-{e.kind}")
@@ -334,30 +355,33 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
                 "gen_ai.usage.input_tokens": reply.input_tokens,
                 "gen_ai.usage.output_tokens": reply.output_tokens,
                 "nova.latency_ms": latency_ms, "nova.output_chars": len(reply.text),
+                "nova.lane": turn_lane,
             })
+        turn.set_attribute("nova.lane", turn_lane)  # lanes and counts only on spans (rule e)
 
         reply_id = store.add_pending("assistant", reply.text, msg.channel, trace_id=trace_id,
                                      provider=reply.provider, model=reply.model, input_tokens=reply.input_tokens,
-                                     output_tokens=reply.output_tokens, latency_ms=latency_ms)
+                                     output_tokens=reply.output_tokens, latency_ms=latency_ms, lane=turn_lane,
+                                     lane_b_fetched=int(fetched))
         if learned is not None:  # learned before the reply existed, so settle or hide the exchange here
             _settle_after_forget(store, learned, [user_msg_id, reply_id])
             task = _done(learned)
-        elif memory:
+        elif memory and turn_lane == "A":
             # learning is background work: it runs outside the turn's deadline, then unhides the exchange
             task = asyncio.create_task(
                 _learn_and_settle(memory, msg.text, reply.text, user_msg_id, store, reply_id),
                 context=_without_deadline())
-        else:  # no learning at all (evals): nothing can hide it, so it's settled now
+        else:  # no learning: evals, or a lane-B turn (rule b, nothing is learned from it); settled now
             store.settle([user_msg_id, reply_id])
             task = None
-        if memory and not task.done():
+        if memory and task is not None and not task.done():
             memory.inflight[task] = (user_msg_id, reply_id)
         return TurnResult(reply.text, reply.provider, reply.model,
                           reply.input_tokens, reply.output_tokens, latency_ms, trace_id, task, recall_ms,
                           [(r.why, r.memory.content) for r in recalled.items] if recalled else [], forgot)
 
 
-async def _history(store: Store, memory: MemoryKeeper | None) -> list[dict]:
+async def _history(store: Store, memory: MemoryKeeper | None, follow_trace: str | None = None) -> list[dict]:
     """Recent turns for the prompt. Earlier turns' learning may still hide some of them (sensitive, or a forget),
     so wait up to LEARN_WAIT_S for it. Fail closed: a turn whose learning still hasn't finished is left out of
     this prompt (not hidden; it comes back once its learning is done). Learning that errored counts as finished:
@@ -375,7 +399,7 @@ async def _history(store: Store, memory: MemoryKeeper | None) -> list[dict]:
                     t.exception()  # retrieved here, so an error doesn't surface later as an unhandled-task warning
             else:
                 skip.update(ids)
-    rows = store.for_prompt(MAX_TURNS + len(skip))
+    rows = store.for_prompt(MAX_TURNS + len(skip), follow_up_trace=follow_trace)  # lane-B rows: follow-up only
     return [m for m in rows if m["id"] not in skip][-MAX_TURNS:]
 
 

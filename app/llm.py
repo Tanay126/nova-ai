@@ -46,6 +46,14 @@ class DeadlineExceeded(LLMError):
         super().__init__(message, kind="deadline")
 
 
+class LaneBUnavailable(LLMError):
+    """The lane-B route failed or doesn't exist. Lane-B content never falls back to another model: the turn fails
+    closed with a plain line (plan section 4, degraded mode)."""
+
+    def __init__(self, message: str):
+        super().__init__(message, kind="lane_b")
+
+
 def transport_error(e: Exception, who: str, timeout: float) -> LLMError:
     """Every failure below an HTTP status, as one readable LLMError: a timeout (incl. PoolTimeout) is "busy"; a
     refused connection, a dropped read or write, a protocol error or anything else is "unreachable". Never raw."""
@@ -114,7 +122,7 @@ class OllamaLLM:
         self._transport = transport  # tests inject a mock transport
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMReply:
-        payload: dict = {"model": self.model, "messages": messages, "stream": False}
+        payload: dict = {"model": self.model, "messages": _ollama_messages(messages), "stream": False}
         if tools:
             payload["tools"] = tools
         if self.options:
@@ -152,6 +160,28 @@ class OllamaLLM:
             provider=self.provider,
             model=self.model,
         )
+
+
+def _ollama_messages(messages: list[dict]) -> list[dict]:
+    """Ollama's /api/chat wants tool-call arguments as an object; the tool loop keeps them as a JSON string (the
+    OpenAI shape). Only those arguments are converted; every other message is passed through unchanged."""
+    out = []
+    for m in messages:
+        calls = m.get("tool_calls")
+        if not calls:
+            out.append(m)
+            continue
+        fixed = []
+        for c in calls:
+            fn = dict(c.get("function") or {})
+            if isinstance(fn.get("arguments"), str):
+                try:
+                    fn["arguments"] = json.loads(fn["arguments"] or "{}")
+                except ValueError:
+                    fn["arguments"] = {}
+            fixed.append({**c, "function": fn})
+        out.append({**m, "tool_calls": fixed})
+    return out
 
 
 class OpenAICompatLLM:
@@ -357,5 +387,41 @@ def build_embedder(transport: httpx.AsyncBaseTransport | None = None) -> Embedde
                                 s.llm_embedding_model, s.llm_timeout_s, transport=transport, interactive=True)
 
 
+class UnavailableLLM:
+    """A lane-B route that can't be used (LANE_B_PROVIDER=paid before its adapter exists). Every call fails closed."""
+    provider = "none"
+
+    def __init__(self, model: str, reason: str):
+        self.model, self.reason = model, reason
+
+    async def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMReply:
+        raise LaneBUnavailable(self.reason)
+
+
+def build_lane_b_llm(transport: httpx.AsyncBaseTransport | None = None) -> LLM:
+    """The lane-B route (plan section 8; LANE_B_PROVIDER, default local). One model, never a chain: lane-B content
+    must not fall back to another provider, so if this fails the turn fails closed.
+
+    - local: Ollama on this machine (OLLAMA_MODEL).
+    - asu: the gateway's primary model, with the add-ons-off header (config allows it only with Tanay's dated
+      risk-acceptance row in DECISIONS.md).
+    - paid: no adapter yet (due 2027-03-31), so every lane-B call fails closed.
+    """
+    s = get_settings()
+    if s.lane_b_provider == "local":
+        return OllamaLLM(s.ollama_base_url, s.ollama_model, s.chat_timeout_s, transport=transport, interactive=True)
+    if s.lane_b_provider == "asu":
+        extra = s.llm_primary_extra
+        if problem := thinking_off_problem(s.llm_primary_model, extra):
+            raise LLMError(problem)
+        return OpenAICompatLLM(s.llm_primary_base_url, s.llm_primary_api_key.get_secret_value(), s.llm_primary_model,
+                               s.chat_timeout_s, options=extra or None, transport=transport, interactive=True)
+    return UnavailableLLM("paid", "The paid lane-B provider has no adapter yet.")
+
+
 def get_llm() -> LLM:
     return build_llm()
+
+
+def get_lane_b_llm() -> LLM:
+    return build_lane_b_llm()

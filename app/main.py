@@ -11,7 +11,7 @@ from app import addons, memory_page, probe
 from app.agent import LEARNING, handle_turn
 from app.config import get_settings
 from app.deps import get_memory, get_store
-from app.llm import LLM, LLMError, get_llm
+from app.llm import LLM, LLMError, get_lane_b_llm, get_llm
 from app.store import Store
 from app.telemetry import init_tracing
 from channels.base import IncomingMessage
@@ -92,13 +92,13 @@ async def _tools_health(llm: LLM, refresh: bool) -> dict:
 
 @app.post("/chat", response_model=ChatOut)
 async def chat(body: ChatIn, llm: LLM = Depends(get_llm), store: Store = Depends(get_store),
-               memory: MemoryKeeper = Depends(get_memory)) -> ChatOut:
+               memory: MemoryKeeper = Depends(get_memory), lane_b: LLM = Depends(get_lane_b_llm)) -> ChatOut:
     text = body.text.strip()
     if not text:
         raise HTTPException(422, "Message is empty.")
     msg = IncomingMessage(channel=WebChannel.name, text=text, received_at=datetime.now(ZoneInfo(settings.timezone)))
     try:
-        r = await handle_turn(msg, llm, store, memory)
+        r = await handle_turn(msg, llm, store, memory, lane_b)
     except LLMError as e:
         raise HTTPException(503, str(e)) from e
     if r.memory_task:

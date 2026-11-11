@@ -9,6 +9,9 @@
   next model in the fallback chain, so one turn never mixes two models' tool formats.
 - The whole turn runs under the per-turn deadline (app/deadline.py): each model and tool call gets at most the time
   left, and when it runs out no further call or restart is made (DeadlineExceeded).
+- Lanes (sub-step 3.5, plan section 8): from the first step whose tool results include a lane-B tool (calendar,
+  email), every later model call in the turn goes only to the lane-B route, never to the lane-A chain, a fallback or
+  a restart. If the lane-B route fails, or there is none, the turn fails closed (LaneBUnavailable).
 - A model gets tools only if its tool-call probe passed (app/probe.py, sub-step 3.2). If the primary can't call
   tools, the turn goes to the next model in the chain that can. If none can, tools are disabled for this turn: the
   chain answers the original messages without tools and the result says why. Models that can't call tools still
@@ -21,7 +24,7 @@ from typing import Awaitable, Callable
 from opentelemetry.trace import Status, StatusCode
 
 from app import probe
-from app.llm import LLM, DeadlineExceeded, LLMError, LLMReply, combined
+from app.llm import LLM, DeadlineExceeded, LaneBUnavailable, LLMError, LLMReply, combined
 from app.telemetry import tracer
 from tools.registry import Registry, ToolContext, ToolOutcome, run_tool
 
@@ -38,6 +41,8 @@ class LoopResult:
     stopped_at_limit: bool = False
     restarts: int = 0
     tools_disabled: str = ""  # why this turn ran without tools, if it did
+    lane: str = "A"  # "B" once a lane-B tool's result entered the conversation
+    lane_b_fetched: bool = False  # this turn itself brought lane-B content in
     outcomes: list[ToolOutcome] = field(default_factory=list, repr=False)  # tests only; never logged as is
 
 
@@ -47,7 +52,7 @@ NO_TOOL_MODEL = "no chat model passed the tool-call probe"
 async def run_loop(llm: LLM, messages: list[dict], registry: Registry, names: list[str], ctx: ToolContext,
                    log: Callable[[int, ToolOutcome], None],
                    capable: Callable[[LLM], Awaitable[bool]] = probe.can_call_tools,
-                   tool_messages: list[dict] | None = None) -> LoopResult:
+                   tool_messages: list[dict] | None = None, lane_b: LLM | None = None) -> LoopResult:
     """Answer `messages`, letting a model that passed the probe call the tools in `names`. A model that gets tools
     is sent `tool_messages` (the prompt with the capability statement, app/capabilities.py) if given; a model
     answering without tools gets `messages` unchanged. Raises LLMError only if every model in the chain fails."""
@@ -62,9 +67,9 @@ async def run_loop(llm: LLM, messages: list[dict], registry: Registry, names: li
             continue
         try:
             return await _one_model(model, tool_messages or messages, registry, names, schemas, ctx, log, totals,
-                                    outcomes, tried)
-        except DeadlineExceeded:
-            raise  # out of time: no restart on another model
+                                    outcomes, tried, lane_b, capable)
+        except (DeadlineExceeded, LaneBUnavailable):
+            raise  # out of time, or lane-B content with no lane-B route: no restart on another model
         except LLMError as e:
             errors.append(e)
             tried += 1
@@ -94,15 +99,24 @@ def _add(totals: dict, reply: LLMReply) -> dict:
 
 
 async def _one_model(model: LLM, messages, registry, names, schemas, ctx, log, totals, outcomes,
-                     attempt) -> LoopResult:
+                     attempt, lane_b: LLM | None = None, capable=probe.can_call_tools) -> LoopResult:
     convo = list(messages)  # this turn only; the caller's list is never changed
     reply = LLMReply()
+    in_lane_b, lane_b_schemas = False, None
     for step in range(1, MAX_STEPS + 1):
-        reply = await model.chat(convo, schemas)
+        if in_lane_b:
+            try:
+                reply = await lane_b.chat(convo, lane_b_schemas)
+            except (LaneBUnavailable, DeadlineExceeded):
+                raise
+            except LLMError as e:  # busy or unreachable: lane-B content goes nowhere else
+                raise LaneBUnavailable(str(e)) from e
+        else:
+            reply = await model.chat(convo, schemas)
         totals["in"] += reply.input_tokens
         totals["out"] += reply.output_tokens
         if not reply.tool_calls:
-            return _result(reply, totals, step, False, attempt, outcomes)
+            return _laned(_result(reply, totals, step, False, attempt, outcomes), in_lane_b)
         if step == MAX_STEPS:
             break  # the last allowed call still wants a tool: stop without running it
         convo.append({"role": "assistant", "content": reply.text or None, "tool_calls": [
@@ -122,8 +136,20 @@ async def _one_model(model: LLM, messages, registry, names, schemas, ctx, log, t
             outcomes.append(out)
             totals["tools"] += 1
             convo.append({"role": "tool", "tool_call_id": call.id, "content": out.text})
+            t = registry.get(out.tool)
+            if t is not None and t.lane == "B" and not in_lane_b:  # lane-B content is now in the conversation
+                if lane_b is None:
+                    raise LaneBUnavailable("A lane-B tool ran, but there is no lane-B route.")
+                in_lane_b = True
+                lane_b_schemas = schemas if await capable(lane_b) else None
     stopped = LLMReply(text=STEP_LIMIT_REPLY, provider=reply.provider, model=reply.model, addons=reply.addons)
-    return _result(stopped, totals, MAX_STEPS, True, attempt, outcomes)
+    return _laned(_result(stopped, totals, MAX_STEPS, True, attempt, outcomes), in_lane_b)
+
+
+def _laned(res: LoopResult, in_lane_b: bool) -> LoopResult:
+    if in_lane_b:
+        res.lane, res.lane_b_fetched = "B", True
+    return res
 
 
 def _result(reply: LLMReply, totals: dict, steps: int, stopped: bool, attempt: int,

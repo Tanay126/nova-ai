@@ -99,8 +99,10 @@ class Recaller:
             self._last_query = (model, text, qv)
         return self.store.nearest(qv, model, k)
 
-    async def recall(self, text: str, now: datetime) -> RecallResult:
-        """Memories for a turn whose message is `text`. `now` is his local time (timezone-aware)."""
+    async def recall(self, text: str, now: datetime, embed: bool = True) -> RecallResult:
+        """Memories for a turn whose message is `text`. `now` is his local time (timezone-aware). `embed=False`
+        (a lane-B follow-up turn, plan section 8 rule c) makes no embedding call and uses the no-embedding
+        fallback."""
         res = RecallResult()
         taken: set[str] = set()
 
@@ -118,7 +120,9 @@ class Recaller:
             take(m, "upcoming")
 
         similar: list[tuple[Memory, float]] = []
-        if self.embedder:
+        if not embed:
+            res.embedding_error = "skipped: lane-B follow-up turn"
+        elif self.embedder:
             try:
                 similar = await self._similar(text, SEMANTIC_K)
             except (LLMError, MemoryStoreError, ValueError) as e:

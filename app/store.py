@@ -7,6 +7,12 @@ provider, token counts and latency for debugging and cost tracking later.
 A hidden message stays in the database and /history but is never put in a
 prompt again: it held text that is now sensitive (see DECISIONS.md).
 
+Lanes (sub-step 3.5, plan section 8): every message has a `lane`. A is his typed text and replies built from lane-A
+content; B is a reply on a turn that read lane-B content (calendar, email, sensitive memory), or the follow-up turn
+right after one. `lane_b_fetched` marks the reply of a turn that itself brought lane-B content in. Lane-B messages
+are never in a lane-A prompt: only the next turn after a fetch (the follow-up, decision 10) sees that turn's lane-B
+messages, and that whole turn goes to the lane-B route. They stay in /history.
+
 A pending message (2026-11-10) is a turn's message or reply whose learning hasn't finished: it is inserted hidden
 and pending, and unhidden (settled) only once learning finishes without hiding it. If NOVA dies mid-turn, or
 learning fails twice, it stays hidden (fail closed) and /history marks it pending. Startup doesn't process it.
@@ -53,7 +59,9 @@ CREATE TABLE IF NOT EXISTS tool_log (
 TOOL_LOG_FIELDS = ("step", "tool", "args", "ok", "error", "result_chars", "latency_ms", "attempts")
 # Columns added after the first release; created on older databases at startup.
 # Existing rows get the default: pending = 0, i.e. already classified.
-LATER_COLUMNS = {"hidden": "INTEGER NOT NULL DEFAULT 0", "pending": "INTEGER NOT NULL DEFAULT 0"}
+LATER_COLUMNS = {"hidden": "INTEGER NOT NULL DEFAULT 0", "pending": "INTEGER NOT NULL DEFAULT 0",
+                 "lane": "TEXT NOT NULL DEFAULT 'A'", "lane_b_fetched": "INTEGER NOT NULL DEFAULT 0"}
+LANES = ("A", "B")
 
 
 class Store:
@@ -70,6 +78,8 @@ class Store:
                 self.conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {ddl}")
 
     def add(self, role: str, content: str, channel: str, **meta) -> int:
+        if meta.get("lane", "A") not in LANES:
+            raise ValueError(f"lane must be one of {LANES}")
         cols = {"role": role, "content": content, "channel": channel,
                 "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **meta}
         sql = f"INSERT INTO messages ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})"
@@ -83,13 +93,25 @@ class Store:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def for_prompt(self, limit: int = 20) -> list[dict]:
-        """The last `limit` messages that may go in a prompt, oldest first. Hidden ones are skipped."""
+    def for_prompt(self, limit: int = 20, follow_up_trace: str | None = None) -> list[dict]:
+        """The last `limit` messages that may go in a prompt, oldest first. Hidden ones are skipped, and so is every
+        lane-B message, except those of `follow_up_trace` (the lane-B turn this turn follows up on)."""
         rows = self.conn.execute(
-            "SELECT * FROM (SELECT * FROM messages WHERE hidden = 0 AND pending = 0 ORDER BY id DESC LIMIT ?) "
-            "ORDER BY id", (limit,)
+            "SELECT * FROM (SELECT * FROM messages WHERE hidden = 0 AND pending = 0 AND (lane = 'A' OR "
+            "(? IS NOT NULL AND trace_id = ?)) ORDER BY id DESC LIMIT ?) ORDER BY id",
+            (follow_up_trace, follow_up_trace, limit)
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def follow_up_trace(self) -> str | None:
+        """The trace of the previous turn if it brought lane-B content in and its reply is visible: this turn is
+        then its follow-up (decision 10, the next turn only). Else None."""
+        row = self.conn.execute(
+            "SELECT trace_id, lane_b_fetched, hidden FROM messages WHERE role = 'assistant' AND pending = 0 "
+            "ORDER BY id DESC LIMIT 1").fetchone()
+        if row and row["lane_b_fetched"] and not row["hidden"] and row["trace_id"]:
+            return row["trace_id"]
+        return None
 
     def add_pending(self, role: str, content: str, channel: str, **meta) -> int:
         """A turn's message or reply before its learning has finished: hidden and pending until settle()."""
