@@ -3,6 +3,7 @@
 Secrets are never hard-coded and never logged.
 """
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -17,6 +18,24 @@ ROUTES = {"primary", "fallback", "local"}
 # Gateway models that think (slowly, at length) unless told not to. NOVA must never run one with
 # thinking on by accident: 13.8s vs 1.7s for a one-line reply on qwen35-27b (2026-10-28).
 THINKS_BY_DEFAULT = ("qwen35-", "qwen36-", "qwen38-")
+
+# Lane B (email, calendar and other personal data; docs/phase3-plan.md section 4, DECISIONS.md 2026-11-11).
+LANE_B_PROVIDERS = {"asu", "local", "paid"}
+DECISIONS_PATH = Path(__file__).resolve().parent.parent / "DECISIONS.md"
+RISK_ACCEPTED_MARKER = "risk accepted by Tanay, verbal evidence only, written confirmation unavailable"
+# A dated decision row whose decision cell starts with the marker (bold allowed). A row that only quotes the marker
+# mid-sentence, like the 2026-11-11 row describing what such a decision would say, doesn't count.
+_RISK_ACCEPTED_ROW = re.compile(
+    r"^\|\s*\d{4}-\d{2}-\d{2}\s*\|\s*(?:\*\*)?\s*" + re.escape(RISK_ACCEPTED_MARKER), re.MULTILINE)
+
+
+def asu_risk_accepted(path: Path | None = None) -> bool:
+    """True only if DECISIONS.md has a dated row recording Tanay's risk acceptance. A missing file is False."""
+    try:
+        text = (path or DECISIONS_PATH).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return bool(_RISK_ACCEPTED_ROW.search(text))
 
 
 def thinking_off_problem(model: str, extra: dict) -> str | None:
@@ -53,6 +72,10 @@ class Settings(BaseSettings):
     llm_local_fallback: str = "ollama"  # last resort; empty disables
     # Where personal data (email, calendar, sensitive memories) may be sent. Enforced from Phase 2.
     llm_route_sensitive_to: str = "local"
+    # Lane-B provider (3.8 onward reads this instead of assuming the ASU gateway). asu needs Tanay's dated
+    # risk-acceptance row in DECISIONS.md; paid needs LANE_B_BUDGET_CAP > 0 (USD per month, lane B only).
+    lane_b_provider: str = "local"
+    lane_b_budget_cap: float = 0.0
     # At startup, read active gateway add-ons from GET /v1/models (app/addons.py). Tests turn it off.
     addon_check: bool = True
     ollama_base_url: str = "http://localhost:11434"
@@ -98,6 +121,14 @@ class Settings(BaseSettings):
                 raise ValueError(problem)
         if self.llm_route_sensitive_to not in ROUTES:
             raise ValueError(f"LLM_ROUTE_SENSITIVE_TO must be one of {sorted(ROUTES)}.")
+        if self.lane_b_provider not in LANE_B_PROVIDERS:
+            raise ValueError(f"LANE_B_PROVIDER must be one of {sorted(LANE_B_PROVIDERS)}.")
+        if self.lane_b_provider == "paid" and self.lane_b_budget_cap <= 0:
+            raise ValueError("LANE_B_PROVIDER=paid needs LANE_B_BUDGET_CAP > 0 (see DECISIONS.md, decision 2).")
+        if self.lane_b_provider == "asu" and not asu_risk_accepted():
+            raise ValueError(
+                "LANE_B_PROVIDER=asu needs a dated DECISIONS.md row starting with "
+                f'"{RISK_ACCEPTED_MARKER}". There is none; 3.8 stays closed (DECISIONS.md 2026-11-11).')
         return self
 
 
