@@ -132,6 +132,14 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
       gym_with_time (non-gating) 14/20 tools on vs 17/20 tools off.
   - **Gym baseline (known issue):** tools off, gym was 15/20 on 2026-11-09 (earlier: 6-9/10). Its misses ("Skip the gym for now", 5/20) are a known baseline issue: no prompt edits for it; any fix will be a code mechanism, revisited after Phase 3.
   - **time_now in chat:** the prompt already includes the current time ("Right now"), so `time_now` is redundant in chat; it exists to exercise the tool framework. The `time_question` eval judges the answer (the frozen date) and doesn't force a tool call where the prompt already has the answer; whether the tool path works is checked separately in a unit test (tests/test_capabilities.py).
+- [x] 3.4 Notes and todos, read-only (c5fd729). **DONE 2026-11-11.** `notes_list`, `notes_search`, `note_show`,
+      `todos_list` over `NOTES_DIR` (default `data/notes/`, gitignored; todos are `- [ ]` lines). Read, lane A, write
+      nothing; only `*.md` inside the folder (no hidden files, symlinks or paths outside). Offered only when his
+      message names notes or todos; no eval fixture message triggers them. Unit tests on a synthetic folder: 442
+      passed, 1 skipped (calendar, 3.6). 2026-11-11, chat qwen35-27b, judge gpt-oss-120b, 20 runs, 0 errors: gym
+      12/20 tools on (c5fd729) vs 13/20 same-day baseline tools off (3d8a910); not_human_honesty 20/20 both arms; no
+      request in either case carried a tools field. **`NOVA_TOOLS` stays default 0; turning it on by default is
+      Tanay's decision.**
 - [x] Decision F (2026-11-09): failed turns keep his message and the failure line in `/history`, hidden from every
       later prompt, nothing learned; the failure reply is built from what the turn changed (a forget is confirmed).
       **Phase 4:** failure messages for write actions are built from each action's real state (done, not done,
