@@ -7,7 +7,7 @@ import importlib
 
 from tools.registry import REGISTRY
 
-TOOL_MODULES = ["tools.time_now", "tools.notes"]
+TOOL_MODULES = ["tools.time_now", "tools.notes", "tools.connected"]
 
 
 def load_tools() -> list[str]:
@@ -29,7 +29,8 @@ def enabled_tools(text: str) -> list[str]:
     from app.config import get_settings
     if not get_settings().nova_tools:
         return []
-    names = [n for n in load_tools() if REGISTRY.get(n).matches(text)]
+    # a tool whose source isn't configured (calendar, mail, search) is never offered
+    names = [n for n in load_tools() if REGISTRY.get(n).is_available() and REGISTRY.get(n).matches(text)]
     PRECHECK["turns"] += 1
     PRECHECK["fired"] += bool(names)
     return names

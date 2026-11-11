@@ -323,7 +323,7 @@ async def _turn(msg: IncomingMessage, llm: LLM, store: Store, memory: MemoryKeep
             try:
                 if names:
                     loop = await run_loop(route, messages, REGISTRY, names, _tool_context(trace_id),
-                                          lane_b=lane_b or get_lane_b_llm(),
+                                          lane_b=lane_b or get_lane_b_llm(), typed=msg.text,
                                           tool_messages=tool_messages,
                                           log=lambda step, o: store.log_tool(
                                               trace_id=trace_id, step=step, tool=o.tool, args=o.args, ok=o.ok,

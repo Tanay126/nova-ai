@@ -16,12 +16,13 @@ import secrets
 import time
 import typing
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Awaitable, Callable
 
 from pydantic import BaseModel, ValidationError
 
 from app import deadline
+from tools.external import EXTERNAL_ARGS_LINE, TYPED_ONLY_LINE, Guard
 
 SIDE_EFFECTS = ("read", "reversible", "irreversible")
 ALLOWED_SIDE_EFFECTS = ("read",)  # Phase 3: read-only. Phase 4 adds the confirm step before widening this.
@@ -69,6 +70,18 @@ class Tool:
     # Regexes (case-insensitive) on his current typed message that make this tool worth offering this turn
     # (sub-step 3.3 pre-check). No triggers: never offered.
     triggers: tuple[str, ...] = ()
+    # Sub-step 3.6. `available`: offered only while this returns True (e.g. its source is configured). `external`:
+    # its results are external content (wrapped; checked against later calls' arguments). `typed_only`: fields whose
+    # every word must come from his current typed message. `ref_fields`: ids copied from earlier results, exempt from
+    # the external-content check. `timeout_line`: what the model is told when it times out.
+    available: Callable[[], bool] | None = None
+    external: bool = False
+    typed_only: tuple[str, ...] = ()
+    ref_fields: tuple[str, ...] = ()
+    timeout_line: str = ""
+
+    def is_available(self) -> bool:
+        return self.available is None or bool(self.available())
 
     def matches(self, text: str) -> bool:
         return any(re.search(p, text, re.I) for p in self.triggers)
@@ -128,11 +141,13 @@ REGISTRY = Registry()
 
 def tool(*, name: str, description: str, input_model: type[BaseModel], side_effect: str = "read",
          timeout_s: float = DEFAULT_TIMEOUT_S, lane: str = "A", triggers: tuple[str, ...] = (),
-         registry: Registry | None = None):
+         registry: Registry | None = None, available: Callable[[], bool] | None = None, external: bool = False,
+         typed_only: tuple[str, ...] = (), ref_fields: tuple[str, ...] = (), timeout_line: str = ""):
     """Decorator: register an async tool function `fn(inp, ctx) -> str`."""
     def wrap(fn):
         (registry or REGISTRY).register(Tool(name, description, input_model, fn, side_effect, timeout_s, lane,
-                                             tuple(triggers)))
+                                             tuple(triggers), available, external, tuple(typed_only),
+                                             tuple(ref_fields), timeout_line))
         return fn
     return wrap
 
@@ -146,7 +161,8 @@ class ToolOutcome:
     tool: str  # the registered name, or "<unknown>" / "<invalid>" for a name the model made up
     ok: bool
     text: str = field(repr=False)
-    error: str = ""  # error class: unknown_tool | invalid_args | timeout | deadline | tool_error | exception
+    error: str = ""  # error class: unknown_tool | invalid_args | typed_only | external_args | timeout | deadline |
+    # tool_error | exception
     args: dict = field(default_factory=dict)  # redacted
     result_chars: int = 0
     latency_ms: int = 0
@@ -154,9 +170,10 @@ class ToolOutcome:
 
 
 async def run_tool(registry: Registry, name: str, arguments: dict, ctx: ToolContext,
-                   allowed: list[str] | None = None) -> ToolOutcome:
-    """Validate, run with a timeout (one retry on a timeout or transient ToolError), and return an outcome.
-    Never raises."""
+                   allowed: list[str] | None = None, guard: Guard | None = None) -> ToolOutcome:
+    """Validate, check outbound arguments against `guard` (his typed message and this turn's external content), run
+    with a timeout (one retry on a timeout or transient ToolError), and return an outcome. Never raises. Without a
+    guard, a tool with typed-only fields is refused (fail closed)."""
     start = time.perf_counter()
     t = registry.get(name) if (allowed is None or name in allowed) else None
     if t is None:
@@ -175,6 +192,8 @@ async def run_tool(registry: Registry, name: str, arguments: dict, ctx: ToolCont
                                         f"(check: {fields}); nothing was run.", "invalid_args",
                                         _keys_only(arguments)))
     args = redact_args(inp)
+    if problem := _outbound_problem(t, inp, guard):
+        return _done(start, ToolOutcome(t.name, False, problem[1], problem[0], args, attempts=0))
     attempts = 0
     while True:
         attempts += 1
@@ -189,8 +208,8 @@ async def run_tool(registry: Registry, name: str, arguments: dict, ctx: ToolCont
         except (asyncio.TimeoutError, TimeoutError):
             if attempts < 2:
                 continue
-            out = ToolOutcome(t.name, False, f"{t.name} didn't answer within {timeout:g}s; nothing was "
-                              "changed.", "timeout", args)
+            out = ToolOutcome(t.name, False, t.timeout_line or f"{t.name} didn't answer within {timeout:g}s; "
+                              "nothing was changed.", "timeout", args)
         except ToolError as e:
             if e.transient and attempts < 2:
                 continue
@@ -207,6 +226,20 @@ async def run_tool(registry: Registry, name: str, arguments: dict, ctx: ToolCont
         break
     out.attempts = attempts
     return _done(start, out)
+
+
+def _outbound_problem(t: Tool, inp: BaseModel, guard: Guard | None) -> tuple[str, str] | None:
+    """(error class, line) if an argument may not go out (plan section 9.3), else None."""
+    for name in type(inp).model_fields:
+        value = getattr(inp, name)
+        if not isinstance(value, str):
+            continue
+        if name in t.typed_only:
+            if guard is None or guard.typed_only_problem(value):
+                return "typed_only", TYPED_ONLY_LINE
+        elif guard is not None and name not in t.ref_fields and guard.external_only_problem(value):
+            return "external_args", EXTERNAL_ARGS_LINE
+    return None
 
 
 def _done(start: float, out: ToolOutcome) -> ToolOutcome:
@@ -258,7 +291,7 @@ def _redact_value(value: Any, keep_text: bool) -> Any:
         return value
     if isinstance(value, enum.Enum):
         return value.value
-    if isinstance(value, datetime):
+    if isinstance(value, (datetime, date)):  # dates are kept (plan section 9.1)
         return value.isoformat()
     if isinstance(value, str):
         return value if keep_text or ISO_DATE.match(value) else _free_text(value)

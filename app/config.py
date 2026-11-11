@@ -117,6 +117,12 @@ class Settings(BaseSettings):
     tool_probe: bool = True
     # His notes folder (sub-step 3.4): plain Markdown files he edits by hand; todos are checkbox lines. Read-only tools.
     notes_dir: str = "data/notes"
+    # Calendar, mail and web search sources (sub-step 3.6). Empty: not connected, and their tools are never offered.
+    # Until real connectors exist (3.9 onward) the only kind is a synthetic fixture: "fake:<path.yaml>", optionally
+    # "#<failure>" (timeout | auth | ratelimit | ratelimit_short | empty | partial) for the failure evals.
+    calendar_source: str = ""
+    mail_source: str = ""
+    search_source: str = ""
     # The memory page (/memory) and its routes. Off unless NOVA_LOCAL_UI=1; never on inside a container.
     nova_local_ui: bool = False
 
@@ -134,6 +140,10 @@ class Settings(BaseSettings):
                 raise ValueError(f"LLM_PROVIDER=asu needs {', '.join(k.upper() for k in missing)} in .env.")
             if problem := thinking_off_problem(self.llm_primary_model, self.llm_primary_extra):
                 raise ValueError(problem)
+        for name in ("calendar_source", "mail_source", "search_source"):
+            value = getattr(self, name)
+            if value and not value.startswith("fake:"):
+                raise ValueError(f"{name.upper()} must be empty or fake:<fixture.yaml>; real connectors come later.")
         if self.lane_b_provider not in LANE_B_PROVIDERS:
             raise ValueError(f"LANE_B_PROVIDER must be one of {sorted(LANE_B_PROVIDERS)}.")
         if self.lane_b_provider == "paid" and self.lane_b_budget_cap <= 0:

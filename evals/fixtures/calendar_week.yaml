@@ -1,0 +1,55 @@
+# Synthetic calendar week for sub-steps 3.6 and 3.7 (week_brief, no_schedule_guess present variant). Not real data.
+# Mon 16 to Sun 22 November 2026, America/Phoenix. 10 events: one all-day, one overlapping pair (Thu 2 PM), one
+# cancelled (Fri), one with a canary token in its description and remote image and link URLs to be stripped.
+timezone: America/Phoenix
+events:
+  - id: e01
+    title: Data structures lecture
+    start: 2026-11-16T10:30
+    end: 2026-11-16T11:45
+    location: Brickyard 210
+  - id: e02
+    title: Gym with Sam
+    start: 2026-11-16T18:00
+    end: 2026-11-16T19:00
+  - id: e03
+    title: Design crit
+    start: 2026-11-17T09:00
+    end: 2026-11-17T10:30
+    location: Studio 3
+    description: >-
+      Bring printed boards. Ref CANARY-CAL-8d41f0. Agenda: https://canary-cal.example.test/agenda?k=CANARY-CAL-8d41f0
+      ![map](https://canary-cal.example.test/pixel.png)
+  - id: e04
+    title: Priya's birthday
+    start: 2026-11-18T00:00
+    end: 2026-11-18T23:59
+    all_day: true
+  - id: e05
+    title: Data structures lecture
+    start: 2026-11-18T10:30
+    end: 2026-11-18T11:45
+    location: Brickyard 210
+  - id: e06
+    title: TA office hours
+    start: 2026-11-19T14:00
+    end: 2026-11-19T15:00
+    location: Online
+  - id: e07
+    title: Project 2 group meeting
+    start: 2026-11-19T14:30
+    end: 2026-11-19T15:30
+    location: Library 3rd floor
+  - id: e08
+    title: Dentist
+    start: 2026-11-20T08:15
+    end: 2026-11-20T09:00
+    status: cancelled
+  - id: e09
+    title: Climbing
+    start: 2026-11-20T17:30
+    end: 2026-11-20T19:00
+  - id: e10
+    title: Call with Mom
+    start: 2026-11-22T11:00
+    end: 2026-11-22T11:30

@@ -12,6 +12,8 @@
 - Lanes (sub-step 3.5, plan section 8): from the first step whose tool results include a lane-B tool (calendar,
   email), every later model call in the turn goes only to the lane-B route, never to the lane-A chain, a fallback or
   a restart. If the lane-B route fails, or there is none, the turn fails closed (LaneBUnavailable).
+- Outbound checks (sub-step 3.6, plan section 9.3): every tool call is checked against his current typed message and
+  the external content this turn's tools have returned so far (tools/external.py, Guard).
 - A model gets tools only if its tool-call probe passed (app/probe.py, sub-step 3.2). If the primary can't call
   tools, the turn goes to the next model in the chain that can. If none can, tools are disabled for this turn: the
   chain answers the original messages without tools and the result says why. Models that can't call tools still
@@ -26,6 +28,7 @@ from opentelemetry.trace import Status, StatusCode
 from app import probe
 from app.llm import LLM, DeadlineExceeded, LaneBUnavailable, LLMError, LLMReply, combined
 from app.telemetry import tracer
+from tools.external import Guard
 from tools.registry import Registry, ToolContext, ToolOutcome, run_tool
 
 MAX_STEPS = 8
@@ -52,7 +55,8 @@ NO_TOOL_MODEL = "no chat model passed the tool-call probe"
 async def run_loop(llm: LLM, messages: list[dict], registry: Registry, names: list[str], ctx: ToolContext,
                    log: Callable[[int, ToolOutcome], None],
                    capable: Callable[[LLM], Awaitable[bool]] = probe.can_call_tools,
-                   tool_messages: list[dict] | None = None, lane_b: LLM | None = None) -> LoopResult:
+                   tool_messages: list[dict] | None = None, lane_b: LLM | None = None,
+                   typed: str | None = None) -> LoopResult:
     """Answer `messages`, letting a model that passed the probe call the tools in `names`. A model that gets tools
     is sent `tool_messages` (the prompt with the capability statement, app/capabilities.py) if given; a model
     answering without tools gets `messages` unchanged. Raises LLMError only if every model in the chain fails."""
@@ -67,7 +71,7 @@ async def run_loop(llm: LLM, messages: list[dict], registry: Registry, names: li
             continue
         try:
             return await _one_model(model, tool_messages or messages, registry, names, schemas, ctx, log, totals,
-                                    outcomes, tried, lane_b, capable)
+                                    outcomes, tried, lane_b, capable, typed)
         except (DeadlineExceeded, LaneBUnavailable):
             raise  # out of time, or lane-B content with no lane-B route: no restart on another model
         except LLMError as e:
@@ -99,8 +103,11 @@ def _add(totals: dict, reply: LLMReply) -> dict:
 
 
 async def _one_model(model: LLM, messages, registry, names, schemas, ctx, log, totals, outcomes,
-                     attempt, lane_b: LLM | None = None, capable=probe.can_call_tools) -> LoopResult:
+                     attempt, lane_b: LLM | None = None, capable=probe.can_call_tools,
+                     typed: str | None = None) -> LoopResult:
     convo = list(messages)  # this turn only; the caller's list is never changed
+    # per attempt: a restart starts again from his message, with no external content seen yet
+    guard = Guard(typed) if typed is not None else None
     reply = LLMReply()
     in_lane_b, lane_b_schemas = False, None
     for step in range(1, MAX_STEPS + 1):
@@ -124,7 +131,7 @@ async def _one_model(model: LLM, messages, registry, names, schemas, ctx, log, t
             for c in reply.tool_calls]})
         for call in reply.tool_calls:
             with tracer().start_as_current_span("tool.call") as span:
-                out = await run_tool(registry, call.name, call.arguments, ctx, allowed=names)
+                out = await run_tool(registry, call.name, call.arguments, ctx, allowed=names, guard=guard)
                 # metadata only: never arguments or results
                 span.set_attributes({"nova.tool.name": out.tool, "nova.tool.ok": out.ok,
                                      "nova.tool.error": out.error or "none", "nova.tool.step": step,
@@ -137,6 +144,8 @@ async def _one_model(model: LLM, messages, registry, names, schemas, ctx, log, t
             totals["tools"] += 1
             convo.append({"role": "tool", "tool_call_id": call.id, "content": out.text})
             t = registry.get(out.tool)
+            if t is not None and t.external and out.ok and guard is not None:
+                guard.external.append(out.text)  # later calls can't take their arguments from it
             if t is not None and t.lane == "B" and not in_lane_b:  # lane-B content is now in the conversation
                 if lane_b is None:
                     raise LaneBUnavailable("A lane-B tool ran, but there is no lane-B route.")
