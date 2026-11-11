@@ -7,7 +7,7 @@ import importlib
 
 from tools.registry import REGISTRY
 
-TOOL_MODULES = ["tools.time_now"]
+TOOL_MODULES = ["tools.time_now", "tools.notes"]
 
 
 def load_tools() -> list[str]:

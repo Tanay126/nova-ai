@@ -35,7 +35,22 @@ def _time_now(tz: str) -> Capability:
                       "time_now tool")
 
 
-CAPABILITIES = {"time_now": _time_now}
+NOTES_READ_ONLY = "read-only: you can't add, edit or delete anything in them"
+
+
+def _notes(tz: str) -> Capability:
+    return Capability(f"his notes ({NOTES_READ_ONLY}), through your notes_list, notes_search and note_show tools",
+                      covers=("notes",))
+
+
+def _todos(tz: str) -> Capability:
+    return Capability("the to-do items in his notes (read-only: you can't add, edit or tick them off), through your "
+                      "todos_list tool", covers=("tasks",))
+
+
+# One phrase per capability: the three note tools share one, so it isn't repeated when they're offered together.
+CAPABILITIES = {"time_now": _time_now, "notes_list": _notes, "notes_search": _notes, "note_show": _notes,
+                "todos_list": _todos}
 
 
 def _join(items: list[str]) -> str:
@@ -47,13 +62,15 @@ def statement(names: list[str], tz: str) -> dict[str, str] | None:
     text (it can't be described, so it isn't offered)."""
     if any(n not in CAPABILITIES for n in names):
         return None
-    caps = [CAPABILITIES[n](tz) for n in names]
+    caps = list(dict.fromkeys(CAPABILITIES[n](tz) for n in names))  # same phrase once, in offered order
     covered = {c for cap in caps for c in cap.covers}
     unseen = [u for u in UNSEEN if u not in covered]
     cant = ", ".join(("his " if i == 0 else "") + u for i, u in enumerate(unseen))
+    # The clock sentence is time_now's; with time_now offered the text is exactly as 3.3 measured it.
+    clock = (" For the date, the day or the time, call\nthe tool instead of working it out yourself.\n"
+             if "time_now" in names else "\n")
     seeing = (
-        "What you can see: " + "; ".join(cap.can for cap in caps) + ". For the date, the day or the time, call\n"
-        "the tool instead of working it out yourself.\n"
+        "What you can see: " + "; ".join(cap.can for cap in caps) + "." + clock +
         f"What you can't see yet: {cant} or anything else outside this chat. You\n"
         "have no tool for those, so you can't check or look them up. Never say you're\n"
         "checking something you have no tool for, and never report a result you didn't\n"

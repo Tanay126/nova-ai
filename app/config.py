@@ -115,6 +115,8 @@ class Settings(BaseSettings):
     # Tool-call probe (sub-step 3.2): one synthetic request per chat model at startup and at most every 10 minutes
     # from /health, so tools go only to models that can call them. Tests turn it off.
     tool_probe: bool = True
+    # His notes folder (sub-step 3.4): plain Markdown files he edits by hand; todos are checkbox lines. Read-only tools.
+    notes_dir: str = "data/notes"
     # The memory page (/memory) and its routes. Off unless NOVA_LOCAL_UI=1; never on inside a container.
     nova_local_ui: bool = False
 
