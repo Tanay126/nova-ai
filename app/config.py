@@ -2,6 +2,7 @@
 
 Secrets are never hard-coded and never logged.
 """
+import logging
 import os
 import re
 from functools import lru_cache
@@ -13,7 +14,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # Providers with a free tier or no cost. While MONTHLY_BUDGET_USD is 0,
 # NOVA refuses to start with anything else (see DECISIONS.md).
 FREE_PROVIDERS = {"ollama", "groq", "asu"}
-ROUTES = {"primary", "fallback", "local"}
+# Settings that no longer do anything. Startup warns (never fails) if one is still set, naming what replaced it.
+RETIRED = {"LLM_ROUTE_SENSITIVE_TO": "LANE_B_PROVIDER (asu | local | paid; DECISIONS.md 2026-11-11)"}
 
 # Gateway models that think (slowly, at length) unless told not to. NOVA must never run one with
 # thinking on by accident: 13.8s vs 1.7s for a one-line reply on qwen35-27b (2026-10-28).
@@ -82,8 +84,6 @@ class Settings(BaseSettings):
     llm_fallback_base_url: str = ""
     llm_fallback_api_key: SecretStr = SecretStr("")
     llm_local_fallback: str = "ollama"  # last resort; empty disables
-    # Where personal data (email, calendar, sensitive memories) may be sent. Enforced from Phase 2.
-    llm_route_sensitive_to: str = "local"
     # Lane-B provider (3.8 onward reads this instead of assuming the ASU gateway). asu needs Tanay's dated
     # risk-acceptance row in DECISIONS.md; paid needs LANE_B_BUDGET_CAP > 0 (USD per month, lane B only) and a dated
     # permanent-provider row in DECISIONS.md.
@@ -134,8 +134,6 @@ class Settings(BaseSettings):
                 raise ValueError(f"LLM_PROVIDER=asu needs {', '.join(k.upper() for k in missing)} in .env.")
             if problem := thinking_off_problem(self.llm_primary_model, self.llm_primary_extra):
                 raise ValueError(problem)
-        if self.llm_route_sensitive_to not in ROUTES:
-            raise ValueError(f"LLM_ROUTE_SENSITIVE_TO must be one of {sorted(ROUTES)}.")
         if self.lane_b_provider not in LANE_B_PROVIDERS:
             raise ValueError(f"LANE_B_PROVIDER must be one of {sorted(LANE_B_PROVIDERS)}.")
         if self.lane_b_provider == "paid" and self.lane_b_budget_cap <= 0:
@@ -154,6 +152,26 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def retired_settings(env_file: str | Path = ".env") -> list[str]:
+    """Retired setting names still set in the environment or in .env. Reads key names only, never values."""
+    names = {k.upper() for k in os.environ}
+    try:
+        from dotenv import dotenv_values
+        names |= {k.upper() for k in dotenv_values(env_file)}
+    except OSError:
+        pass
+    return [n for n in RETIRED if n in names]
+
+
+def warn_retired(env_file: str | Path = ".env") -> list[str]:
+    """Log one warning per retired setting that is still set. Never fails startup."""
+    found = retired_settings(env_file)
+    for name in found:
+        logging.getLogger("nova.config").warning(
+            "%s is retired and ignored. Use %s instead, and remove %s from .env.", name, RETIRED[name], name)
+    return found
 
 
 def in_container() -> bool:

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from app import addons, memory_page, probe
 from app.agent import LEARNING, handle_turn
-from app.config import get_settings
+from app.config import get_settings, warn_retired
 from app.deps import get_memory, get_store
 from app.llm import LLM, LLMError, get_lane_b_llm, get_llm
 from app.store import Store
@@ -24,6 +24,7 @@ init_tracing(settings.app_name, settings.traces_path)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    warn_retired()  # e.g. LLM_ROUTE_SENSITIVE_TO: a warning naming its replacement, never a failed start
     if settings.addon_check and settings.llm_provider == "asu":
         addons.STATUS = await addons.check(settings)  # logs a warning per model with an active add-on
     if settings.tool_probe:
