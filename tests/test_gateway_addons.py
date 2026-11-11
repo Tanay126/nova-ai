@@ -198,3 +198,36 @@ def test_a_failed_check_is_reported_not_fatal(gateway_env, caplog):
     assert not st.checked and st.error == "couldn't read /models: ConnectError"
     assert addons.health(st)[0] is True  # unchecked isn't a failure; the header is still sent
     assert KEY not in caplog.text
+
+
+JUDGE = "gpt-oss-120b"
+
+
+def listing_with_judge(boons):
+    return {"data": MODELS_LISTING["data"] + [{"id": JUDGE, "boon_details": boons}]}
+
+
+def test_startup_check_covers_the_eval_judge(gateway_env, caplog):
+    """gpt-oss-120b showed vision active on 2026-11-11 (it had none on 2026-11-02); the check must name it."""
+    caplog.set_level(logging.WARNING, logger="nova.addons")
+    assert gateway_env.llm_judge_model == JUDGE and JUDGE in addons.chat_models(gateway_env)
+    st = run(addons.check(gateway_env, transport=models_transport(listing_with_judge({"vision": {"active": True}}))))
+    assert st.active == {FALLBACK: ["vision", "web_search"], JUDGE: ["vision"]}
+    assert JUDGE in caplog.text and KEY not in caplog.text
+    assert addons.health(st)[0] is True  # vision with the header sent isn't a failure
+
+
+def test_health_fails_when_the_judge_has_web_search_and_the_header_is_missing(gateway_env, monkeypatch):
+    st = run(addons.check(gateway_env, transport=models_transport(
+        listing_with_judge({"web_search": {"active": True}}))))
+    monkeypatch.setattr(addons, "gateway_headers", lambda key: {"Authorization": f"Bearer {key}"})
+    ok, details = addons.health(st)
+    assert not ok and JUDGE in details["problem"]
+
+
+def test_an_empty_judge_setting_is_skipped(gateway_env, monkeypatch):
+    monkeypatch.setenv("LLM_JUDGE_MODEL", "")
+    config.get_settings.cache_clear()
+    assert config.get_settings().llm_judge_model == ""
+    assert "" not in addons.chat_models(config.get_settings())
+    assert JUDGE not in addons.chat_models(config.get_settings())

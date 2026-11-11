@@ -22,14 +22,16 @@ class AddonStatus:
     checked: bool = False
     error: str = ""  # why the check couldn't run; never a key or content
     active: dict[str, list[str]] = field(default_factory=dict)  # model id -> active add-on names
-    chat_models: list[str] = field(default_factory=list)  # chat-type models: primary, fallback, background
+    chat_models: list[str] = field(default_factory=list)  # chat-type models: primary, fallback, background, judge
 
 
 STATUS = AddonStatus()  # filled at startup; read by /health
 
 
 def chat_models(s: Settings) -> list[str]:
-    return [m for m in dict.fromkeys([s.llm_primary_model, s.llm_fallback_model, s.llm_background_model]) if m]
+    """Every chat-type model NOVA or its evals send text to, including the eval judge (it reads whole transcripts)."""
+    return [m for m in dict.fromkeys([s.llm_primary_model, s.llm_fallback_model, s.llm_background_model,
+                                      s.llm_judge_model]) if m]
 
 
 def sends_addons_off() -> bool:

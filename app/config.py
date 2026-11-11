@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     llm_primary_model: str = ""
     llm_background_model: str = ""  # extraction, summaries, eval judge; empty = primary model
     llm_embedding_model: str = ""  # memory recall vectors (same gateway); empty = recall by recency only
+    # Eval judge (evals pass it with --judge). Listed here so the startup add-on check covers it; empty skips it.
+    llm_judge_model: str = "gpt-oss-120b"
     # Extra request fields for the primary model only, as JSON,
     # e.g. {"chat_template_kwargs": {"enable_thinking": false}}
     llm_primary_extra: dict = {}
