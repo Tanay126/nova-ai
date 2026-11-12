@@ -20,6 +20,22 @@ NO_TOOLS_ACT = ("- Once you have tools, use them when they help. Until then, nev
 NO_TOOLS_REMEMBER = "Remember: you have no calendar, email or task access yet. If you'd be guessing, don't."
 SPANS = (NO_TOOLS_SEEING, NO_TOOLS_ACT, NO_TOOLS_REMEMBER)
 
+# Sentences in system.md that are true only while a tool is NOT offered (3.7, approved by Tanay 2026-11-11, option A):
+# swapped the same way, verbatim, and only in a request that offers that tool.
+NO_CALENDAR_SCHEDULE = (
+    "Anything about his schedule you only know if he told you in this\n"
+    "chat. If he asks what's on, whether he's free, or to plan his day, say plainly\n"
+    "that you can't see his schedule, then work from what he tells you.")
+CALENDAR_SCHEDULE = (
+    "Anything about his schedule you know only from your calendar_read results\n"
+    "or from what he told you in this chat. If he asks what's on, whether he's free,\n"
+    "or to plan his day, call calendar_read first and answer from what it returns.")
+NO_EMAIL_EXAMPLE = ('He: "did my professor email me back?"\n'
+                    'You: "I can\'t see your email yet. Want to check and tell me what she said?"\n')
+# span -> (the tools that make it untrue, its replacement); an example is left out rather than reworded
+CONDITIONAL = {NO_CALENDAR_SCHEDULE: ({"calendar_read"}, CALENDAR_SCHEDULE),
+               NO_EMAIL_EXAMPLE: ({"mail_headers", "mail_read"}, "")}
+
 # Everything NOVA might one day read, in the order it is named; a tool that covers one removes it from "can't see".
 UNSEEN = ("calendar", "email", "notes", "tasks", "files")
 
@@ -110,6 +126,11 @@ def with_capabilities(messages: list[dict], names: list[str], tz: str) -> list[d
     system = messages[0]["content"]
     if repl is None or any(system.count(span) != 1 for span in SPANS):
         return None
+    for span, (tools, text) in CONDITIONAL.items():
+        if tools & set(names):
+            if system.count(span) != 1:  # system.md was edited: no tools rather than a contradiction
+                return None
+            repl[span] = text
     for span, text in repl.items():
         system = system.replace(span, text)
     return [{**messages[0], "content": system}, *messages[1:]]

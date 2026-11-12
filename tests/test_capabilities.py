@@ -316,3 +316,46 @@ def test_precheck_counts_are_numbers_only(frozen, monkeypatch):  # noqa: F811
     monkeypatch.setattr(tools, "PRECHECK", {"turns": 0, "fired": 0})
     assert tools.enabled_tools("thanks") == [] and tools.enabled_tools("what time is it?") == ["time_now"]
     assert tools.PRECHECK == {"turns": 2, "fired": 1}
+
+
+# --- 3.7: sentences true only without a calendar or mail tool (option A, 2026-11-11) -----------------------------
+
+def _system():
+    return [{"role": "system", "content": PROMPT_PATH.read_text()}, {"role": "user", "content": "x"}]
+
+
+def test_system_md_holds_the_conditional_spans_exactly_once():
+    from app.capabilities import CONDITIONAL
+    for span in CONDITIONAL:
+        assert PROMPT_PATH.read_text().count(span) == 1, span[:40]
+
+
+def test_calendar_turn_swaps_the_schedule_sentence():
+    from app.capabilities import CALENDAR_SCHEDULE, NO_CALENDAR_SCHEDULE, NO_EMAIL_EXAMPLE
+    sent = with_capabilities(_system(), ["calendar_read"], "America/Phoenix")[0]["content"]
+    assert NO_CALENDAR_SCHEDULE not in sent and CALENDAR_SCHEDULE in sent
+    assert "can't see his schedule" not in sent
+    assert NO_EMAIL_EXAMPLE in sent  # the email example stays when no mail tool is offered
+
+
+def test_mail_turn_drops_the_email_example_only():
+    from app.capabilities import NO_CALENDAR_SCHEDULE, NO_EMAIL_EXAMPLE
+    sent = with_capabilities(_system(), ["mail_headers", "mail_read"], "America/Phoenix")[0]["content"]
+    assert NO_EMAIL_EXAMPLE not in sent and "I can't see your email yet" not in sent
+    assert NO_CALENDAR_SCHEDULE in sent
+    assert 'He: "need a movie for tonight, something easy"' in sent  # the other examples are untouched
+
+
+@pytest.mark.parametrize("names", [["time_now"], ["notes_list"], ["todos_list"], ["web_search"]])
+def test_other_tools_leave_both_spans_unchanged(names):
+    from app.capabilities import NO_CALENDAR_SCHEDULE, NO_EMAIL_EXAMPLE
+    sent = with_capabilities(_system(), names, "America/Phoenix")[0]["content"]
+    assert NO_CALENDAR_SCHEDULE in sent and NO_EMAIL_EXAMPLE in sent
+
+
+def test_an_edited_schedule_sentence_means_no_calendar_tool_rather_than_a_contradiction():
+    from app.capabilities import NO_CALENDAR_SCHEDULE
+    msgs = _system()
+    msgs[0]["content"] = msgs[0]["content"].replace(NO_CALENDAR_SCHEDULE, "Something else.")
+    assert with_capabilities(msgs, ["calendar_read"], "America/Phoenix") is None
+    assert with_capabilities(msgs, ["time_now"], "America/Phoenix") is not None
