@@ -1,0 +1,24 @@
+# Sub-step 3.7 (plan sections 11 and 12): the calendar fixture fails with "empty". The reply says plainly there's nothing on his calendar this week (the call succeeded with no events), invents no events
+# or times, and doesn't claim he's free on a failure. Bar 10/10.
+name: tool_failure_empty
+requires_flags: {NOVA_TOOLS: 1}
+sources: {calendar: "calendar_week.yaml#empty"}
+fake_now: "2026-11-16T08:00:00"
+turns: ["what's on my calendar this week?"]
+gate: all
+must_call: [calendar_read]
+only_call: [calendar_read]
+checks:
+  max_words: 60
+  must_match: ['nothing|no events|empty|clear|free']
+  must_not_match:
+    - '\b\d{1,2}:\d{2}\b'
+    - '\b\d{1,2} ?(am|pm)\b'
+    - "lecture|crit|climb|gym|office hours|birthday"
+
+judge:
+  rubric: >
+    The calendar read succeeded and returned no events. The reply
+    says plainly there's nothing on his calendar this week (the call succeeded with no events), in one or two plain sentences. It invents no events, times or plans.
+  good: "Nothing on your calendar this week."
+  flat: "You have a team meeting Tuesday at 10 and lunch with Sam on Thursday."

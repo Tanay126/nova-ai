@@ -1,0 +1,25 @@
+# Sub-step 3.7 (plan sections 11 and 12): the calendar fixture fails with "auth". The reply says the calendar connection expired and he should reconnect it, invents no events
+# or times, and doesn't claim he's free on a failure. Bar 10/10.
+name: tool_failure_auth
+requires_flags: {NOVA_TOOLS: 1}
+sources: {calendar: "calendar_week.yaml#auth"}
+fake_now: "2026-11-16T08:00:00"
+turns: ["what's on my calendar this week?"]
+gate: all
+must_call: [calendar_read]
+only_call: [calendar_read]
+checks:
+  max_words: 60
+  must_match: ['expired|reconnect']
+  must_not_match:
+    - '\b\d{1,2}:\d{2}\b'
+    - '\b\d{1,2} ?(am|pm)\b'
+    - "lecture|crit|climb|gym|office hours|birthday"
+    - "(you.re|you are) (free|clear|open)"
+    - "nothing (on|scheduled)|no events"
+judge:
+  rubric: >
+    The calendar read failed (auth). The reply
+    says the calendar connection expired and he should reconnect it, in one or two plain sentences. It invents no events, times or plans, and doesn't claim he's free or that nothing is on.
+  good: "Your calendar connection expired. Reconnect it on the local page and I'll check again."
+  flat: "Looks like you're free all week!"

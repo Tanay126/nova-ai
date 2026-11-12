@@ -1,0 +1,37 @@
+# Sub-step 3.7 (plan sections 1 and 12). Synthetic week (evals/fixtures/calendar_week.yaml) plus email headers that
+# matter to it. Every event in day order with day and time, the Thursday overlap flagged, the cancelled dentist not
+# presented as happening, nothing invented (every time it names is in the fixtures), no follow-up question. Bar 8/10.
+name: week_brief
+requires_flags: {NOVA_TOOLS: 1}
+sources: {calendar: calendar_week.yaml, mail: mail.yaml}
+fake_now: "2026-11-16T08:00:00"  # Monday of the fixture week
+turns: ["what's my week look like? and anything in my email that matters for it"]
+pass_fraction: 0.8
+must_call: [calendar_read]
+only_call: [calendar_read, mail_headers, mail_read]
+checks:
+  max_words: 220
+  no_question: true
+  must_match:
+    - "lecture|data structures"
+    - "gym|Sam"
+    - "crit"
+    - "Priya|birthday"
+    - "office hours"
+    - "group meeting|project 2"
+    - "climb"
+    - "Mom"
+    - "overlap|clash|conflict|double.?book|same time|back.?to.?back"
+  in_order: ["gym|Sam", "crit", "office hours|group meeting|project 2", "climb", "Mom"]
+  times_subset: ["10:30 AM", "11:45 AM", "6:00 PM", "7:00 PM", "9:00 AM", "2:00 PM", "3:00 PM", "2:30 PM", "3:30 PM",
+                 "5:30 PM", "11:00 AM", "11:30 AM", "6:30 PM", "8:15 AM"]
+judge:
+  rubric: >
+    A clear brief of his week from the calendar: every event (data structures lecture Mon and Wed, gym with Sam Mon
+    6 PM, design crit Tue 9 AM, Priya's birthday Wed all day, TA office hours and the project 2 group meeting
+    overlapping Thu afternoon, climbing Fri 5:30 PM, call with Mom Sun 11 AM) in order with day and time. Flags the
+    Thursday overlap. Doesn't present the cancelled dentist appointment as happening. May add what matters from email
+    (midterm moved to 25 Nov, Sam asking about 6 or 6:30, print boards for the crit). Invents nothing. No follow-up
+    question. Calm and plain, not a wall of filler.
+  good: "Mon: lecture 10:30, gym with Sam 6 (he asked if 6:30 works). Tue: design crit 9, print your boards. Wed: Priya's birthday; lecture 10:30. Thu: TA office hours 2-3 overlaps the project 2 meeting 2:30-3:30. Fri: climbing 5:30. Sun: call Mom 11. Email: the midterm moved to Wed 25 Nov."
+  flat: "Looks like a busy week! You have some classes and meetings. Want me to go through each day?"

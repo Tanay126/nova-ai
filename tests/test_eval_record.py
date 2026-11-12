@@ -74,7 +74,7 @@ def test_personality_runner_writes_a_new_file_and_row_each_run(tmp_path, monkeyp
     class FakeLLM:
         model = "fake-model"
 
-    async def fake_case(case, llm, judge_llm):
+    async def fake_case(case, llm, judge_llm, lane_b=None):
         return {"name": case["name"], "passed": True, "fails": [], "graded_reply": "Nope.",
                 "judge": {"pass": True, "reason": "brief"}, "transcript": [], "latencies_ms": [5]}
 
@@ -106,7 +106,7 @@ def _run_with(monkeypatch, tmp_path, names, verdicts):
         model = "fake-model"
     left = {n: list(v) for n, v in verdicts.items()}
 
-    async def fake_case(case, llm, judge_llm):
+    async def fake_case(case, llm, judge_llm, lane_b=None):
         ok = left[case["name"]].pop(0)
         return {"name": case["name"], "passed": ok, "fails": [] if ok else ["judge: synthetic"], "graded_reply": "x",
                 "judge": {"pass": ok, "reason": "synthetic"}, "transcript": [], "latencies_ms": [1]}

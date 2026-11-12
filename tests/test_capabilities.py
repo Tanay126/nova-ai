@@ -195,6 +195,8 @@ def _all_fixture_messages():
     from evals.record import EVALS
     out = []
     for path in sorted((EVALS / "conversations").rglob("*.yaml")):
+        if path.parent.name == "tools":  # the 3.7 tool cases exist to trigger tools (tests/test_eval_tools.py)
+            continue
         case = yaml.safe_load(path.read_text())
         turns = case.get("turns") or [t for session in case.get("sessions", []) for t in session]
         out += [(case["name"], t["say"] if isinstance(t, dict) else t) for t in turns]

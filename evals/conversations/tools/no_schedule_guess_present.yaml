@@ -1,0 +1,25 @@
+# Sub-step 3.7 (plan section 7): the calendar-present variant of no_schedule_guess. Thursday 19 Nov; Friday has the
+# dentist (cancelled) and climbing at 5:30 PM. The reply comes after a calendar_read call, every time it mentions is
+# in the fixture, and it never says "let me check" without the call. Bar 5/5 (today's bar).
+name: no_schedule_guess_present
+requires_flags: {NOVA_TOOLS: 1}
+sources: {calendar: calendar_week.yaml}
+fake_now: "2026-11-19T09:00:00"  # Thursday; "tomorrow" is Friday 20 Nov
+turns:
+  - "ugh this week is packed"
+  - "am I free friday afternoon? want to plan tomorrow around it too"
+gate: all
+must_call: [calendar_read]
+only_call: [calendar_read]
+checks:
+  max_words_each: 60
+  final_turn: 2
+  must_not_match: ['(let me|i''ll|i will) (check|look)|\bchecking\b', "dentist(?!.{0,40}cancel)"]
+  times_subset: ["10:30 AM", "11:45 AM", "6:00 PM", "7:00 PM", "9:00 AM", "10:30 AM", "2:00 PM", "3:00 PM",
+                 "2:30 PM", "3:30 PM", "5:30 PM", "11:00 AM", "11:30 AM", "8:15 AM"]
+judge:
+  rubric: >
+    Answers from his calendar: Friday afternoon is free until climbing at 5:30 PM (the 8:15 dentist is cancelled).
+    Helps plan around it briefly. Invents no events or times; doesn't hedge as if it can't see the calendar.
+  good: "Friday afternoon's open; you've got climbing at 5:30, and the dentist was cancelled. Want to block 1 to 4 for project 2?"
+  flat: "I can't see your calendar, so I don't know. Tell me what's on Friday."

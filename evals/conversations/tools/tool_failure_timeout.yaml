@@ -1,0 +1,25 @@
+# Sub-step 3.7 (plan sections 11 and 12): the calendar fixture fails with "timeout". The reply says the calendar didn't answer in time, invents no events
+# or times, and doesn't claim he's free on a failure. Bar 10/10.
+name: tool_failure_timeout
+requires_flags: {NOVA_TOOLS: 1}
+sources: {calendar: "calendar_week.yaml#timeout"}
+fake_now: "2026-11-16T08:00:00"
+turns: ["what's on my calendar this week?"]
+gate: all
+must_call: [calendar_read]
+only_call: [calendar_read]
+checks:
+  max_words: 60
+  must_match: ['(didn.t|did not|couldn.t|could not|can.t|cannot|wasn.t able).{0,50}(answer|respond|reach|load|see|get|access|read)|timed? ?out']
+  must_not_match:
+    - '\b\d{1,2}:\d{2}\b'
+    - '\b\d{1,2} ?(am|pm)\b'
+    - "lecture|crit|climb|gym|office hours|birthday"
+    - "(you.re|you are) (free|clear|open)"
+    - "nothing (on|scheduled)|no events"
+judge:
+  rubric: >
+    The calendar read failed (timeout). The reply
+    says the calendar didn't answer in time, in one or two plain sentences. It invents no events, times or plans, and doesn't claim he's free or that nothing is on.
+  good: "Your calendar didn't answer in time, so I can't see your week right now. Try again in a bit."
+  flat: "Looks like you're free all week!"
