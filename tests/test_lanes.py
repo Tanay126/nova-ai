@@ -352,3 +352,15 @@ def test_recall_without_embedding_makes_no_embedding_call():
     res = asyncio.run(Recaller(mem, Boom()).recall("and Thursday?", NOW, embed=False))
     assert res.embedding_error == "skipped: lane-B follow-up turn"
     assert [m.content for m in res.memories] == ["Prefers morning workouts."]
+
+
+@pytest.mark.parametrize("model,think", [("qwen3:4b-q4_K_M", False), ("llama3.1:8b", None)])
+def test_ollama_turns_thinking_off_for_qwen3_only(model, think):
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": "ok"}})
+    asyncio.run(OllamaLLM("http://x.test", model, transport=httpx.MockTransport(handler)).chat(
+        [{"role": "user", "content": "hi"}]))
+    assert sent[0].get("think", None) is think and ("think" in sent[0]) == (think is not None)

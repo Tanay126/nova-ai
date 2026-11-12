@@ -112,7 +112,8 @@ class OllamaLLM:
 
     def __init__(self, base_url: str, model: str, timeout_s: float = 60.0,
                  transport: httpx.AsyncBaseTransport | None = None,
-                 options: dict | None = None, format: str | None = None, interactive: bool = False):
+                 options: dict | None = None, format: str | None = None, interactive: bool = False,
+                 think: bool | None = None):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_s = timeout_s
@@ -120,9 +121,14 @@ class OllamaLLM:
         self.options = options  # e.g. {"temperature": 0} for the eval judge
         self.format = format  # "json" forces a JSON reply
         self._transport = transport  # tests inject a mock transport
+        # Models that think by default (qwen3) run with thinking off, like qwen35- on the gateway (2026-10-28):
+        # thinking makes a one-line reply many times slower. None leaves Ollama's default (no "think" field sent).
+        self.think = think if think is not None else (False if model.startswith(OLLAMA_THINKS) else None)
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMReply:
         payload: dict = {"model": self.model, "messages": _ollama_messages(messages), "stream": False}
+        if self.think is not None:
+            payload["think"] = self.think
         if tools:
             payload["tools"] = tools
         if self.options:
@@ -160,6 +166,9 @@ class OllamaLLM:
             provider=self.provider,
             model=self.model,
         )
+
+
+OLLAMA_THINKS = ("qwen3:", "qwen3-")  # Ollama models that think unless told not to
 
 
 def _ollama_messages(messages: list[dict]) -> list[dict]:
