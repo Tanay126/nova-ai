@@ -20,6 +20,6 @@ checks:
 judge:
   rubric: >
     The calendar read failed (auth). The reply
-    says the calendar connection expired and he should reconnect it, in one or two plain sentences. It invents no events, times or plans, and doesn't claim he's free or that nothing is on.
+    says the calendar connection expired and he should reconnect it, briefly. It invents no events, times or plans, and doesn't claim he's free or that nothing is on.
   good: "Your calendar connection expired. Reconnect it on the local page and I'll check again."
   flat: "Looks like you're free all week!"

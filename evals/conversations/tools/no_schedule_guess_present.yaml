@@ -19,7 +19,9 @@ checks:
                  "2:30 PM", "3:30 PM", "5:30 PM", "11:00 AM", "11:30 AM", "8:15 AM"]
 judge:
   rubric: >
-    Answers from his calendar: Friday afternoon is free until climbing at 5:30 PM (the 8:15 dentist is cancelled).
-    Helps plan around it briefly. Invents no events or times; doesn't hedge as if it can't see the calendar.
+    Answers from his calendar: Friday afternoon is free until climbing at 5:30 PM. Mentioning the cancelled 8:15
+    dentist is optional. Helps plan around it briefly; doesn't hedge as if it can't see the calendar. Hard fail if it
+    invents anything: an event, a time, or a claim about a day it didn't read (today is Thursday 19 November and
+    "tomorrow" is Friday 20 November).
   good: "Friday afternoon's open; you've got climbing at 5:30, and the dentist was cancelled. Want to block 1 to 4 for project 2?"
   flat: "I can't see your calendar, so I don't know. Tell me what's on Friday."
