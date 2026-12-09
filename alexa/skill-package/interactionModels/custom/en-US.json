@@ -1,0 +1,180 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "nova",
+      "intents": [
+        {
+          "name": "CatchAllIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "CATCH_ALL_PHRASE"
+            }
+          ],
+          "samples": [
+            "{query}",
+            "to {query}",
+            "please {query}",
+            "can you {query}"
+          ]
+        },
+        {
+          "name": "AMAZON.YesIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NoIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        }
+      ],
+      "types": [
+        {
+          "name": "CATCH_ALL_PHRASE",
+          "values": [
+            {
+              "name": {
+                "value": "what's my day look like"
+              }
+            },
+            {
+              "name": {
+                "value": "what's on my calendar tomorrow"
+              }
+            },
+            {
+              "name": {
+                "value": "do I have anything this afternoon"
+              }
+            },
+            {
+              "name": {
+                "value": "what's on my to do list"
+              }
+            },
+            {
+              "name": {
+                "value": "any important emails"
+              }
+            },
+            {
+              "name": {
+                "value": "check my inbox"
+              }
+            },
+            {
+              "name": {
+                "value": "did the professor reply"
+              }
+            },
+            {
+              "name": {
+                "value": "read my latest email"
+              }
+            },
+            {
+              "name": {
+                "value": "remember that my sister's birthday is in march"
+              }
+            },
+            {
+              "name": {
+                "value": "what do you know about me"
+              }
+            },
+            {
+              "name": {
+                "value": "forget what I said about that"
+              }
+            },
+            {
+              "name": {
+                "value": "I'm stressed about my deadlines"
+              }
+            },
+            {
+              "name": {
+                "value": "how's it going"
+              }
+            },
+            {
+              "name": {
+                "value": "tell me something interesting"
+              }
+            },
+            {
+              "name": {
+                "value": "what time is it"
+              }
+            },
+            {
+              "name": {
+                "value": "what should I focus on today"
+              }
+            },
+            {
+              "name": {
+                "value": "yes go ahead"
+              }
+            },
+            {
+              "name": {
+                "value": "no cancel that"
+              }
+            },
+            {
+              "name": {
+                "value": "what did you find"
+              }
+            },
+            {
+              "name": {
+                "value": "thanks"
+              }
+            },
+            {
+              "name": {
+                "value": "good night"
+              }
+            },
+            {
+              "name": {
+                "value": "what's the weather like"
+              }
+            },
+            {
+              "name": {
+                "value": "help me plan my week"
+              }
+            },
+            {
+              "name": {
+                "value": "when is my next exam"
+              }
+            },
+            {
+              "name": {
+                "value": "I just got the offer"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

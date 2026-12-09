@@ -125,6 +125,14 @@ class Settings(BaseSettings):
     search_source: str = ""
     # The memory page (/memory) and its routes. Off unless NOVA_LOCAL_UI=1; never on inside a container.
     nova_local_ui: bool = False
+    # Alexa channel (channels/alexa.py). Off unless ALEXA_ENABLED=1. It listens on its own port, which is the only
+    # one the tunnel exposes; the main app (chat, history, memory page) stays on loopback, unreachable from outside.
+    alexa_enabled: bool = False
+    alexa_host: str = "127.0.0.1"
+    alexa_port: int = 8001
+    alexa_skill_id: str = ""  # requests for any other skill are refused
+    alexa_allowed_user_ids: str = ""  # comma-separated Alexa userIds; empty = every turn refused, caller id logged
+    alexa_soft_deadline_s: float = 6.5  # Alexa waits about 8 s; past this the reply is kept for "what did you find"
 
     @model_validator(mode="after")
     def _enforce_free_only(self):

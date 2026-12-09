@@ -181,7 +181,10 @@ Plan: `docs/phase3-plan.md` (decisions recorded 2026-11-02; lane-B model provisi
 - [ ] Done when: a week of real use gives nudges that are helpful, never annoying
 
 ## Phase 6: Everywhere
-- [ ] Voice (STT/TTS), mobile client, notifications
+- [x] Voice through Alexa, talk and memory only (2026-12-07, pulled forward): signature-checked, allow-listed,
+      own port behind Tailscale Funnel, lane-B replies never spoken, no prompt change. Setup: `docs/alexa-setup.md`
+- [ ] Alexa: real use on the Echo, then decide whether a voice line in `system.md` is worth a `gym` run
+- [ ] Mobile client, notifications
 
 ## Phase 7: Harden
 - [ ] Cost tracking, nightly encrypted backups, regression eval suite, performance work

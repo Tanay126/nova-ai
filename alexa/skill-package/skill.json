@@ -1,0 +1,44 @@
+{
+  "manifest": {
+    "publishingInformation": {
+      "locales": {
+        "en-US": {
+          "name": "NOVA",
+          "summary": "Tanay's personal assistant.",
+          "description": "A private, memory-first personal assistant.",
+          "examplePhrases": [
+            "Alexa, open nova",
+            "Alexa, ask nova how my day looks",
+            "Alexa, ask nova what I told you about my sister"
+          ],
+          "keywords": [
+            "assistant"
+          ]
+        }
+      },
+      "isAvailableWorldwide": false,
+      "distributionCountries": [
+        "US"
+      ],
+      "testingInstructions": "Private skill for personal use.",
+      "category": "PRODUCTIVITY"
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {
+          "uri": "https://YOUR-MAC.YOUR-TAILNET.ts.net/alexa",
+          "sslCertificateType": "Trusted"
+        },
+        "interfaces": []
+      }
+    },
+    "privacyAndCompliance": {
+      "allowsPurchases": false,
+      "usesPersonalInfo": false,
+      "isChildDirected": false,
+      "isExportCompliant": true,
+      "containsAds": false
+    },
+    "manifestVersion": "1.0"
+  }
+}

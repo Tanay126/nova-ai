@@ -23,6 +23,15 @@ NOVA_LOCAL_UI=1 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 It only answers this machine: loopback clients, a `localhost`/`127.0.0.1` Host header, and no proxy headers.
 It is never on inside Docker. Run it directly, not behind a proxy or tunnel.
 
+## Talk to it on the Echo (Alexa, off by default)
+
+```bash
+ALEXA_ENABLED=1 uv run python -m app.serve   # chat on 127.0.0.1:8000, Alexa on 127.0.0.1:8001
+tailscale funnel --bg 8001                   # exposes only the Alexa port
+```
+
+One-time setup (skill, allow-list, funnel): `docs/alexa-setup.md`. Talk and memory only for now.
+
 ## Test it
 
 ```bash
